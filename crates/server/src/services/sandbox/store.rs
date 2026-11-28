@@ -297,7 +297,7 @@ async fn make_store(host: &SandboxHost, base: &str, image: &str, store: &Store) 
                 STORE_VM_LOAD.as_secs()
             )
         })??
-        .expect(&Status::Loaded, &vm)?;
+        .require(&Status::Loaded, &vm)?;
     let qemu = Arc::clone(&host.qemu);
     task::spawn_blocking(move || {
         let conn = qemu.connect()?;
