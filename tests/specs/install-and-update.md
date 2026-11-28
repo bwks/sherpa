@@ -98,8 +98,8 @@ Each behaviour lists its cases. A case is one test, whose name is its ID: `<beha
 | 004 | A second run makes nothing and touches no file | unit (bats) |
 | 005 | With a tool missing, nothing is made, not even the folder, and the error names the tools and the packages that hold them | unit (bats) |
 | 006 | A template that fails to build leaves no file of its name and stops the script; the templates made before it stay | unit (bats) |
-| 007 | The update script installs the tools' packages only when a tool is missing | unit (bats) |
-| 008 | The update script makes the missing templates before it stops sherpad, and also when there is nothing to update; when one cannot be made, the server is left running the release it had (no test yet: `update_tests.bats` reads the order of the calls in the script's text) | e2e (fresh VM) |
+| 007 | Retired: the update script installs no packages; see 008 | — |
+| 008 | The update script makes the missing templates before it stops sherpad, and also when there is nothing to update; when a tool is missing, it stops before it stops sherpad and names the packages to install; when one cannot be made, the server is left running the release it had (no test yet: `update_tests.bats` reads the order of the calls in the script's text) | e2e (fresh VM) |
 | 009 | Cases 002 to 006 hold for the copy of the section in each script | unit (bats) |
 | 010 | Every blank disk, and the blank disk folder, is written as `sherpa`, never as root, by both scripts: a link a member of the `sherpa` group puts in the folder gets nothing of root's | unit (bats) |
 

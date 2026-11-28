@@ -49,8 +49,8 @@ which is never run by the script and which the next update replaces. The update 
 the backups; `sherpa_uninstall.sh --remove-all` does.
 
 On every run, including one with nothing to install, it creates the blank disk templates that
-are missing, installing `qemu-utils`, `dosfstools` and `e2fsprogs` first if a tool is missing.
-Existing disks are never changed. Running it again is how a server gets a disk that was removed.
+are missing. If a tool is missing, it stops with nothing changed and names the packages to
+install: `qemu-utils`, `dosfstools` and `e2fsprogs`. Existing disks are never changed. Running it again is how a server gets a disk that was removed.
 It also pulls the router image by the digest the release pins, before sherpad stops, and names it
 in its closing summary; a pull that fails stops the update with nothing changed.
 
