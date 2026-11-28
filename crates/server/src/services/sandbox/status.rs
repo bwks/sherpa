@@ -60,13 +60,8 @@ impl Status {
         }
     }
 
-    /// Succeed when this is `expected`, fail with the reason the VM `name` gave otherwise.
-    ///
-    /// # Errors
-    ///
-    /// Fails with [`SandboxFailure::Reported`] when the VM reported a failure or another
-    /// status.
-    pub(super) fn expect(self, expected: &Self, name: &str) -> Result<(), ServiceError> {
+    /// Succeed when this is `expected`, otherwise fail with the reason the VM `name` gave.
+    pub(super) fn require(self, expected: &Self, name: &str) -> Result<(), ServiceError> {
         match self {
             status if status == *expected => Ok(()),
             Self::Failed(reason) => Err(SandboxFailure::Reported {
@@ -151,7 +146,7 @@ impl StatusWatch {
         let mut chunk = [0; READ_CHUNK_BYTES];
         loop {
             if let Some(status) = self.take()? {
-                status.expect(&Status::Started, &self.name)?;
+                status.require(&Status::Started, &self.name)?;
                 return Ok(true);
             }
             match self.stream.try_read(&mut chunk) {
@@ -172,7 +167,7 @@ impl StatusWatch {
     /// Fails when the VM reported a failure or another status, or as `next` does.
     pub(crate) async fn wait_started(&mut self) -> Result<()> {
         let status = self.next().await?;
-        Ok(status.expect(&Status::Started, &self.name)?)
+        Ok(status.require(&Status::Started, &self.name)?)
     }
 
     /// Add `bytes` read from the stream; none means the stream ended.
@@ -273,15 +268,15 @@ mod tests {
             ))
         );
         assert_eq!(Status::parse("Welcome"), None);
-        assert!(Status::Started.expect(&Status::Started, "c1-lab").is_ok());
+        assert!(Status::Started.require(&Status::Started, "c1-lab").is_ok());
         let failed = Status::Failed("cannot load the image: short read".to_owned())
-            .expect(&Status::Loaded, "sherpa-flatcar-docker-0123")
+            .require(&Status::Loaded, "sherpa-store.arista_eos.4.35.0F")
             .unwrap_err();
         assert!(matches!(
             &failed,
             ServiceError::SandboxFailure(SandboxFailure::Reported { reason, .. }) if reason == "cannot load the image: short read"
         ));
-        assert!(Status::Loaded.expect(&Status::Started, "c1-lab").is_err());
+        assert!(Status::Loaded.require(&Status::Started, "c1-lab").is_err());
     }
 
     #[tokio::test]
