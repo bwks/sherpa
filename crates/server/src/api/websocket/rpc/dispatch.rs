@@ -392,8 +392,6 @@ pub(super) fn service_error(error: &anyhow::Error, failure: &str) -> RpcError {
         Some(refusal) => match refusal.category() {
             Some(ServiceCategory::Denied) => (RpcErrorCode::AccessDenied, refusal.message(), None),
             Some(ServiceCategory::NotFound) => (RpcErrorCode::NotFound, refusal.message(), None),
-            // JSON-RPC has no conflict or node failure code; the message tells the caller what
-            // to change, or why the node failed.
             Some(ServiceCategory::Conflict | ServiceCategory::Failed) => {
                 (RpcErrorCode::ServerError, refusal.message(), None)
             }
