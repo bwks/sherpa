@@ -412,27 +412,6 @@ _run_secure_config_files() {
 }
 
 # ============================================================
-# Blank Disks
-# ============================================================
-
-# An apt-get stub that records its arguments.
-_stub_apt_get() {
-    printf '#!/bin/bash\necho "$@" >> "%s/apt-get.args"\nexit 0\n' "${WORK_DIR}" > "${MOCK_BIN}/apt-get"
-    chmod +x "${MOCK_BIN}/apt-get"
-}
-
-@test "blank_disks_007_the_update_installs_the_tools_packages_only_when_a_tool_is_missing" {
-    _stub_apt_get
-    _run_function "BLANK_DISK_TOOLS=(bash); install_blank_disk_tools"
-    [ "$status" -eq 0 ]
-    [ ! -e "${WORK_DIR}/apt-get.args" ]
-
-    _run_function "BLANK_DISK_TOOLS=(bash no-such-mkfs); install_blank_disk_tools"
-    [ "$status" -eq 0 ]
-    grep -qx "install -y -qq qemu-utils dosfstools e2fsprogs" "${WORK_DIR}/apt-get.args"
-}
-
-# ============================================================
 # Download first, back up, and go back on a failure
 # ============================================================
 

@@ -808,17 +808,6 @@ ensure_blank_disks() {
 
 # END blank disks
 
-# Install the packages of the blank disk tools when one is missing: servers installed by a
-# release before the installer made the blank disks may lack them.
-install_blank_disk_tools() {
-    if [ -z "$(missing_blank_disk_tools)" ]; then
-        return 0
-    fi
-    print_info "Installing the blank disk tools: ${BLANK_DISK_PACKAGES[*]}"
-    apt-get update -qq
-    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "${BLANK_DISK_PACKAGES[@]}"
-}
-
 # Restrict the server config, the env files and sherpad's log. sherpa.toml and the env files can
 # hold secrets, so only sherpa may read them; releases before this left sherpa.toml at the umask
 # of whoever ran 'sherpad init', often 0664, and the env files 0640. Their folders are set by
@@ -1048,7 +1037,6 @@ main() {
     fi
 
     if [ "$needs_update" = false ]; then
-        install_blank_disk_tools
         ensure_blank_disks
         pull_sherpa_router_image
         ensure_symlinks
@@ -1060,7 +1048,6 @@ main() {
 
     # Fill in missing blank disks and refresh the router image before sherpad stops: a failure
     # here leaves the server as it was.
-    install_blank_disk_tools
     ensure_blank_disks
     pull_sherpa_router_image
 

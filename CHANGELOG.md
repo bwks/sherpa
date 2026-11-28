@@ -10,6 +10,7 @@ All notable changes to this project will be documented in this file.
   - Change `KEY=$NAME` to `KEY=${NAME}`.
   - Change a literal `$`, as in `PASS=$ecret`, to `\$`: `PASS=\$ecret` in an env file, and `'PASS=\$ecret'` or `"PASS=\\$ecret"` in `manifest.toml`.
   - Env files no longer pass shell expressions to the node. Each value is sent quoted, so `PATH=$HOME/bin:$PATH` is refused rather than expanded by the node's shell, and a line that is not `KEY=value`, a comment or blank is refused. Put shell expressions in a provisioner script instead.
+- **Update script:** `sherpa_update.sh` no longer installs packages. On a server missing `qemu-img`, `mkfs.fat`, `mkfs.vfat` or `mkfs.ext4`, it stops before sherpad stops, with nothing changed, and names the packages to install. Run `sudo apt-get install qemu-utils dosfstools e2fsprogs`, then run the update again.
 
 ## [0.9.4] - 2026-11-25
 
