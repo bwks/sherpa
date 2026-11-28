@@ -2,15 +2,174 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [0.9.5] - 2026-11-28
 
 ### Upgrade notes
 
+Database migrations 43 and 44 add the sandbox tables.
+
+- **Sandboxes:** the `arista_eos` container, `nokia_srlinux` and the `sonic_linux` container now each run in a Flatcar sandbox VM, not as a privileged container on the server.
+  - Import a `flatcar_sandbox` image before bringing up a lab with one of these nodes. Without it, `sherpa up` and `sherpa redeploy` refuse the lab and say how to import it. See the Flatcar Sandbox page in the docs.
+  - A lab with one of these nodes that an earlier release brought up can't be downed or resumed: `sherpa down` and `sherpa resume` refuse it. Destroy it and bring it up again.
 - **Environment variables and env files:** `environment_variables` and an ssh provisioner's `env_files` now follow one rule. `${NAME}` anywhere in a value is replaced with `NAME` from the environment `sherpa` runs in, and `\$` is a literal `$`. Any other `$` is refused: `sherpa validate`, `up` and `redeploy` refuse it in `environment_variables`, and provisioning refuses it in an env file before anything on the node changes.
   - Change `KEY=$NAME` to `KEY=${NAME}`.
   - Change a literal `$`, as in `PASS=$ecret`, to `\$`: `PASS=\$ecret` in an env file, and `'PASS=\$ecret'` or `"PASS=\\$ecret"` in `manifest.toml`.
   - Env files no longer pass shell expressions to the node. Each value is sent quoted, so `PATH=$HOME/bin:$PATH` is refused rather than expanded by the node's shell, and a line that is not `KEY=value`, a comment or blank is refused. Put shell expressions in a provisioner script instead.
 - **Update script:** `sherpa_update.sh` no longer installs packages. On a server missing `qemu-img`, `mkfs.fat`, `mkfs.vfat` or `mkfs.ext4`, it stops before sherpad stops, with nothing changed, and names the packages to install. Run `sudo apt-get install qemu-utils dosfstools e2fsprogs`, then run the update again.
+
+### Bug Fixes
+
+- Stop release-bump dying of SIGPIPE on long changelog sections by @bwks ([b411acf](https://github.com/bwks/sherpa/commit/b411acf336df0d1d04fff6d5d1219c8a4ab57540))
+- Install no packages, stop when a blank disk tool is missing by @bwks ([653331e](https://github.com/bwks/sherpa/commit/653331e4ee7038c33e1270e3555b8940775b8a26))
+- Tidy sweep docs, end the printk sysctl file with a newline, space XML attributes in tests (#683) by @bwks ([afc8431](https://github.com/bwks/sherpa/commit/afc843179d56f76cc1b25b7c935c68699d4ff2fc))
+- Install no packages for the sandbox image (#683) by @bwks ([3002c1f](https://github.com/bwks/sherpa/commit/3002c1f1f1edaa69a215c022fb4041ee5be10c23))
+- Refuse a whole-lab resume of a lab whose Tailscale gateway is gone by @bwks ([bd7562b](https://github.com/bwks/sherpa/commit/bd7562bcd7d4b31cdc2a0bbe19fabfd9b7f6653b))
+- Bring the lab's router back before any node starts by @bwks ([e1a8f52](https://github.com/bwks/sherpa/commit/e1a8f52c4ebdb53b6dfdcb9d8dc64c319cfec718))
+- Check a node's ready port without blocking a runtime worker (#987) by @bwks ([4fad49b](https://github.com/bwks/sherpa/commit/4fad49b22cab443473eea7f40d96ef38a9c50476))
+- Boot server answers names without a domain itself by @bwks ([532ee92](https://github.com/bwks/sherpa/commit/532ee9257f74a3b567beff6446644ce2ce3eff94))
+- Pre-commit fails without rusty-lints by @bwks ([38160f0](https://github.com/bwks/sherpa/commit/38160f0caa503a5d348d1a85b0fedf4e42e69a9e))
+- One ${NAME} rule for environment_variables and env files by @bwks ([3b8e111](https://github.com/bwks/sherpa/commit/3b8e1119d0145556ccc44f2c231dc77ea194bfd1))
+- Bound the cloud-init wait by the ready timeout by @bwks ([52a57f7](https://github.com/bwks/sherpa/commit/52a57f77e9872067d38d9a070dd2f456bf052be2))
+- Read every provisioner of a node before running any by @bwks ([7a5c771](https://github.com/bwks/sherpa/commit/7a5c771c0066ad27fbd90cf22a1120be87682075))
+- Refuse an ssh provisioner on models it cannot log in to by @bwks ([a5b0174](https://github.com/bwks/sherpa/commit/a5b01746d423a54fdb110aecd0b67192465ed4fb))
+- Refuse volumes a config drive cannot carry, and down or resume of a pre-sandbox node (#683) by @bwks in [#977](https://github.com/bwks/sherpa/pull/977) ([167015c](https://github.com/bwks/sherpa/commit/167015cf7f6b5d8841a989421f9598a71f3c4005))
+- The sandbox's container body has no memory or CPU limits (#683) by @bwks ([f4c3ea3](https://github.com/bwks/sherpa/commit/f4c3ea3463cc848bae32f6cf4729ad137da5a42c))
+- A disk build holds its lock until it ends, off the async runtime (#683) by @bwks ([1d6ab73](https://github.com/bwks/sherpa/commit/1d6ab73b350518ad8b6b32ea159653857e06cb41))
+- The boot server reserves each sandbox's own IPv4 address (#683) by @bwks ([2def1b0](https://github.com/bwks/sherpa/commit/2def1b086124735bc5595e550a440d0e23299b17))
+- Restore the program as on main (#683) by @bwks ([bd0d76e](https://github.com/bwks/sherpa/commit/bd0d76eef5b42b59a73ae152d5fce785edd5d972))
+- A redeploy whose sandbox fails answers with the VM's reason (#683) by @bwks ([34bb6b3](https://github.com/bwks/sherpa/commit/34bb6b33ed6d052b54a4de9ddedeeed39dd69cca))
+- The sandbox's own NIC takes no address from a router advertisement (#683) by @bwks ([d366260](https://github.com/bwks/sherpa/commit/d3662601abd73382ec6d33321a74d0998fe7d5c3))
+- The install and update scripts download no Flatcar image (#683) by @bwks ([94a4319](https://github.com/bwks/sherpa/commit/94a4319ce6317786c684b45910731ecbd72bce51))
+- Make a Docker store readable by its group only (#683) by @bwks ([b0fedfd](https://github.com/bwks/sherpa/commit/b0fedfd64b087e0d51d51d2908fc1a15227cad00))
+- Sweep unfinished Docker store builds at start (#683) by @bwks ([ef91149](https://github.com/bwks/sherpa/commit/ef911494345d84d991d859eed6eb9af2f91e5002))
+- Redefine the domain at start and read its status without a task (#683) by @bwks ([7845a6d](https://github.com/bwks/sherpa/commit/7845a6dbe1515986d773a3689ad00252de1b23e7))
+- Read the status channel as untrusted input (#683) by @bwks ([1691207](https://github.com/bwks/sherpa/commit/16912073f4a5ca96ed9bc99d51b444377295462c))
+- Never start a container without its copied volumes (#683) by @bwks ([1cf4eb5](https://github.com/bwks/sherpa/commit/1cf4eb5512112ed590f6b84ff837e4b8d449dd07))
+- Put private bridge members on their bridge at every start (#683) by @bwks ([7ecca27](https://github.com/bwks/sherpa/commit/7ecca27a2860b2641170e5cce033eb56ded7d850))
+- Boot server answers names without a domain itself (#683) by @bwks ([722aec5](https://github.com/bwks/sherpa/commit/722aec588c54249158c1b0fb068b7bb9b7f63b90))
+- Fetch the node VM image without vhost_vsock, install bzip2 on update (#683) by @bwks ([cfe3b6d](https://github.com/bwks/sherpa/commit/cfe3b6dcec5016b626a3cd989ccfdc404416d23f))
+- Wait for SSH only on a management address a node is given (#683) by @bwks ([7a6a5e8](https://github.com/bwks/sherpa/commit/7a6a5e819eb812349ec4062f0385cd742f7fa03a))
+- SR Linux takes its management addresses by its DHCP client (#683) by @bwks ([997a59a](https://github.com/bwks/sherpa/commit/997a59a42fca699ee5d09685642f62410933d639))
+- Give a node VM's management NIC the node's addresses (#683) by @bwks ([611a714](https://github.com/bwks/sherpa/commit/611a714978ded045b6e248f78879ed2bd014d721))
+- Mask sshd's vsock socket in node VMs (#683) by @bwks ([8ef317a](https://github.com/bwks/sherpa/commit/8ef317a898f99cc575f18f7910ad4060c8fab33c))
+- Carry the broken node name rule in a refused bridge name by @bwks ([b34f8ce](https://github.com/bwks/sherpa/commit/b34f8ce6d78b373a238a9d40dc3972bcf33bf9ad))
+- Refuse self links, short or misnamed bridges and node names differing in case by @bwks ([3c6b0a0](https://github.com/bwks/sherpa/commit/3c6b0a04bcf392fad1e429714bbc9db387adee90))
+- Count password characters, show token time left, retire admin demotion by @bwks ([c8217af](https://github.com/bwks/sherpa/commit/c8217af24f0b314b3daeef3470afe1afc29f8d1b))
+- Configure IPv6 management on FTDv and the SONiC VM by @bwks ([c0e59c2](https://github.com/bwks/sherpa/commit/c0e59c27c1a6a75b03be6708131be06656f13cc7))
+- Answer another user's lab as a lab that does not exist by @bwks ([d4f64c5](https://github.com/bwks/sherpa/commit/d4f64c5075e5eb38a3f37eb814e66195eb1546da))
+- Change box modes in sherpad doctor without following symlinks by @bwks ([9df6e79](https://github.com/bwks/sherpa/commit/9df6e7926cc8b81eb912fa9d57a85f2e07ddf79d))
+
+### CI
+
+- Retire the awk checks rusty-lints scan covers by @bwks ([b9ac535](https://github.com/bwks/sherpa/commit/b9ac5350cc2c471ce7f4dd92aedb5f8c192d8d6c))
+- Run rusty-lints scan by @bwks ([2ecfc77](https://github.com/bwks/sherpa/commit/2ecfc77e9464b9aa6f2fca08adb7e17d09e29236))
+
+### Documentation
+
+- No boot disk, Docker stores in the images folder (#683) by @bwks ([7485357](https://github.com/bwks/sherpa/commit/748535724c1f38d231916e738a2eecfb2ad1249e))
+- Sequence diagrams of the boot disk, stores, lifecycle and status (#683) by @bwks ([8834892](https://github.com/bwks/sherpa/commit/88348924e3b7948107c3099754908c95e91dc906))
+- The console shows kernel errors only, after boot too (#683) by @bwks ([bbe4d54](https://github.com/bwks/sherpa/commit/bbe4d549f003d84d9d11b1ebdd0c6cbeb861b766))
+- Drop the shared bridge limit, which does not hold (#683) by @bwks ([15354ba](https://github.com/bwks/sherpa/commit/15354bab2acc8ad545b2fea97d2cc197fa8940d4))
+- Describe the current design only (#683) by @bwks ([f444eaf](https://github.com/bwks/sherpa/commit/f444eaf9ae26f6a3d9e4b394694bde39f713f3b1))
+- Node VMs configured by units and a config drive (#683) by @bwks ([0983506](https://github.com/bwks/sherpa/commit/0983506ac97a7cd3439c9dda228acce6b9c79c41))
+- Node VM management addresses (#683) by @bwks ([b6fe871](https://github.com/bwks/sherpa/commit/b6fe8711c895cfcbbb56375bc323b6b2b9ecf457))
+- Node VM host networking (#683) by @bwks ([f9249ac](https://github.com/bwks/sherpa/commit/f9249acdf2dbe5645a86aa646f37d35b4fff69d0))
+- Node VM boot time and the baked single disk (#683) by @bwks ([d1a701e](https://github.com/bwks/sherpa/commit/d1a701e02063503a1dcf2c12bfb363eca1d6d5e1))
+- Remove docs/README.md, a signpost AGENTS.md already covers by @bwks ([74011bd](https://github.com/bwks/sherpa/commit/74011bd8c912865f6f065cee308f0856fefe51d1))
+
+### Features
+
+- Record the sandbox's SSH host key and check it (#683) by @bwks ([7d69e58](https://github.com/bwks/sherpa/commit/7d69e5866a4343b4400d8e1201e121fdff5be15d))
+- A <node>-sbx host for each sandbox (#683) by @bwks ([96fb627](https://github.com/bwks/sherpa/commit/96fb627013d2b5628a3524f8f0efec7cb8f4983b))
+- Debug SSH into the sandbox as core (#683) by @bwks ([6d0cee8](https://github.com/bwks/sherpa/commit/6d0cee8376ea5a098988a873d87001e552536c15))
+- Refuse a sandbox node whose manifest image is another repo (#683) by @bwks ([0902830](https://github.com/bwks/sherpa/commit/0902830a29ea271d8322f3102b95532d4c84e796))
+- Keep each Docker store in the images folder, keyed by version (#683) by @bwks ([7eeffa4](https://github.com/bwks/sherpa/commit/7eeffa4a4fe8065d13f7e0e33ade5df73c894206))
+- Show the state of the lab's router by @bwks ([686f0ef](https://github.com/bwks/sherpa/commit/686f0ef1dca90572a4a6674f503ca77ac4b5db63))
+- Create the sandbox's container from run_container's Engine API body (#683) by @bwks ([191f6f8](https://github.com/bwks/sherpa/commit/191f6f870c8659063b8f09f06f7c21cf04c0d967))
+- Boot sandboxes on a boot disk with Flatcar's kernel argument quiet (#683) by @bwks ([6349699](https://github.com/bwks/sherpa/commit/6349699a6090ea757098956ff0b1a0a4f69da8e9))
+- A management address and DNS name of the sandbox's own (#683) by @bwks ([dd00fb5](https://github.com/bwks/sherpa/commit/dd00fb53a1ecfa92c3a34e03813933d5814c006b))
+- The install and update scripts install bzip2 (#683) by @bwks ([e135f2b](https://github.com/bwks/sherpa/commit/e135f2bf7b94256fe97d5dc35ba65f996ccec2b2))
+- Boot the imported flatcar_sandbox image through its bootloader (#683) by @bwks ([abb21cb](https://github.com/bwks/sherpa/commit/abb21cb741ad308a8dddf0b408ceaa9fac046197))
+- Flatcar_sandbox model for the sandbox base image (#683) by @bwks ([68eda1f](https://github.com/bwks/sherpa/commit/68eda1fc6d7401f47e314ac4c441babf4759a3dd))
+- Start the container from a unit and the config drive, drop the vsock Docker API (#683) by @bwks ([b150717](https://github.com/bwks/sherpa/commit/b150717eb85982b21f378bbae3eb51e73e489539))
+- Run a node VM's container in the VM's network namespace (#683) by @bwks ([6d00fa9](https://github.com/bwks/sherpa/commit/6d00fa97185c54d744dd0b88896c6f1e5666e10e))
+- A SONiC container sets its own management addresses (#683) by @bwks ([65acc90](https://github.com/bwks/sherpa/commit/65acc90b643f0f7cdfc4f703712581ae4afaf9c5))
+- Run privileged models in a Flatcar VM per node (option 4, #683) by @bwks ([1b53d9e](https://github.com/bwks/sherpa/commit/1b53d9eb57f039d6f282546ef38d3d6c3ed5c9cb))
+
+### Miscellaneous
+
+- One-line vm_sandbox host key migration comment by @bwks ([2ac4f70](https://github.com/bwks/sherpa/commit/2ac4f70aaf5ac62cd212caf760b9756850ab9fe8))
+- One-line vm_sandbox migration comment by @bwks ([7f0c977](https://github.com/bwks/sherpa/commit/7f0c9770ef23be0929dd96d6ac75f7811a3bed61))
+- Drop the domain-needed comment by @bwks ([160c7aa](https://github.com/bwks/sherpa/commit/160c7aac5ac1eb55f081492111f62b887f1f1386))
+- Import Qemu and LabDetails in the sandbox integration tests (#683) by @bwks ([8b81082](https://github.com/bwks/sherpa/commit/8b8108264a6428dedee86a00739444ec48785909))
+- Drop the aws-lc-rs provider comment by @bwks ([2223df8](https://github.com/bwks/sherpa/commit/2223df8297f6435580802cfba020c700aac77b2f))
+- Drop the rcgen time comment by @bwks ([48322ea](https://github.com/bwks/sherpa/commit/48322ea24ae25da90eec227792ec60f999e69977))
+- Drop the dead oci-client comment by @bwks ([9659548](https://github.com/bwks/sherpa/commit/9659548a052eb4ae41df578f31e7ec81652fc351))
+- Drop the unused rustls-native-certs dependency by @bwks ([8fc86a6](https://github.com/bwks/sherpa/commit/8fc86a69c5e680f2656164c9a1e83537a9d00557))
+- Flag absolute paths of three segments or more by @bwks ([16a450e](https://github.com/bwks/sherpa/commit/16a450e2429a51380afed54116431663df2eed33))
+- Stop ignoring HANDOVER.md, which is gone by @bwks ([85fd346](https://github.com/bwks/sherpa/commit/85fd346c9c57426f8de5452b9ebf6bc9e9f2c085))
+- Strip superfluous comments from the root config files by @bwks ([2315ec5](https://github.com/bwks/sherpa/commit/2315ec5a019b31b39890ac0d07cf01509912a6e8))
+
+### Performance
+
+- Read the sandboxes' host keys at once (#683) by @bwks ([a200153](https://github.com/bwks/sherpa/commit/a2001537bf5a68440b921bea94d8317b826ffe55))
+- Mount a node VM's root without zeroing its inode tables (#683) by @bwks ([6ea304b](https://github.com/bwks/sherpa/commit/6ea304b929cf85a74cfd18685a04c0dcdaa794f5))
+- Run containerd without the CRI plugins in node VMs (#683) by @bwks ([90ab6e8](https://github.com/bwks/sherpa/commit/90ab6e82ad6e34bb2d227e452beec6c2f8d899e2))
+- Run Docker without iptables rules in node VMs (#683) by @bwks ([526bbdd](https://github.com/bwks/sherpa/commit/526bbddf1d02f6f909fad23ef77ee1f0c3cd1282))
+- Skip the first boot's library cache and hwdb rebuilds in node VMs (#683) by @bwks ([f46ca58](https://github.com/bwks/sherpa/commit/f46ca58d4540dc57087e1a09e6e1039b3c9a309e))
+- Boot node VMs on a Docker store per image, from the kernel (#683) by @bwks ([b612d95](https://github.com/bwks/sherpa/commit/b612d9536b964543f2c733c3f705c397d1ea0e53))
+
+### Refactor
+
+- Rename Status::expect to Status::require (#683) by @bwks ([f077d2b](https://github.com/bwks/sherpa/commit/f077d2b2482fa94d99739355823c76b602aec7ed))
+- Drop the JSON-RPC conflict/failure code comment in dispatch (#683) by @bwks ([0353273](https://github.com/bwks/sherpa/commit/0353273103ff288b11e520047735ae2b4a21ca06))
+- Rename the sandbox module, templates and tests to flatcar_sandbox (#683) by @bwks ([0ded6df](https://github.com/bwks/sherpa/commit/0ded6df50585ee30fc41b6488bd355a860f09c8d))
+- Lay out the domain template one tag per line (#683) by @bwks ([bcfd001](https://github.com/bwks/sherpa/commit/bcfd001df2e5820549ae701766ce719284a8b181))
+- Boot sandboxes on the imported image, with no boot disk (#683) by @bwks ([1295fec](https://github.com/bwks/sherpa/commit/1295fec6fb8a442cf8becb08237e38c849251633))
+- One address format, plain guest files and fail in report.sh (#683) by @bwks ([9355793](https://github.com/bwks/sherpa/commit/9355793d8b9c10391243c38a81828aab7beb80d2))
+- Render every sandbox domain through DomainTemplate (#683) by @bwks ([f18e9ea](https://github.com/bwks/sherpa/commit/f18e9ea8c05b635a1298182a809568157ed81c0f))
+- One QCOW2 volume template (#683) by @bwks ([8fe2d7c](https://github.com/bwks/sherpa/commit/8fe2d7c0bdcac4ecd2d2fc3c3b7296e892820a37))
+- The lab's management network from its lab info lives with lab info by @bwks ([9d9af8e](https://github.com/bwks/sherpa/commit/9d9af8ea302f12719939643a3c79a22ea505d241))
+- Import TcpStream, one-line port check doc by @bwks ([a938e53](https://github.com/bwks/sherpa/commit/a938e53a8a46110e91db76837d5839151771ee63))
+- Plain control flow for ${NAME} parsing by @bwks ([6ee30c5](https://github.com/bwks/sherpa/commit/6ee30c569ea9184f930e732a6cc90c9ac2435407))
+- The sandbox_node table is vm_sandbox (#683) by @bwks ([e0385a0](https://github.com/bwks/sherpa/commit/e0385a00e83b84bdb54850cceb10b319ef21c3c6))
+- The sandbox_address table is sandbox_node (#683) by @bwks ([13dd95b](https://github.com/bwks/sherpa/commit/13dd95b9e85915807e42819c7d93be7215bc4d2f))
+- IgnitionUnit's constructors in ignition.rs, one-sentence docs (#683) by @bwks ([52522f5](https://github.com/bwks/sherpa/commit/52522f51fb1e717807bf1e0d1dea19eeb6a79bd1))
+- One QCOW2 volume template, and no unread volume path (#683) by @bwks ([211cadc](https://github.com/bwks/sherpa/commit/211cadc5e0844aa11d0d36ce15d73f4b2dc063ec))
+- Name the [nodes.vm] settings NodeVm again (#683) by @bwks ([eeec015](https://github.com/bwks/sherpa/commit/eeec0152f34d7fd13a669bc910f5435d48145e1d))
+- Rename node VM to sandbox (#683) by @bwks ([9195d6a](https://github.com/bwks/sherpa/commit/9195d6a09e5686c6178ec6f8d98ce1859e0b65ab))
+- One-sentence docs, and delete_disk as on main (#683) by @bwks ([6c2c3dd](https://github.com/bwks/sherpa/commit/6c2c3dd5323f70c597bd3f3d9848dbbf5c2d920d))
+- Decide console refusals in one function with no empty arm (#683) by @bwks ([aac102a](https://github.com/bwks/sherpa/commit/aac102af15773f4b2adf4817168a46835032ee29))
+- Render units, drop-ins, scripts and guest files from templates (#683) by @bwks ([ea6ef80](https://github.com/bwks/sherpa/commit/ea6ef80fecf2772a3c6b4b0e220a4cd8d86cddee))
+- Drop the SONiC container's own management addresses (#683) by @bwks ([7f700b0](https://github.com/bwks/sherpa/commit/7f700b024b86f97d7e36e575ea283721a9131256))
+- Drop the NIC mover and SR Linux's start step (#683) by @bwks ([58f946c](https://github.com/bwks/sherpa/commit/58f946c39d013087a64bbc58130fedf427fd3600))
+- Import paths clippy flags at two segments by @bwks ([7f326ec](https://github.com/bwks/sherpa/commit/7f326ec9b4524d4ecf7a630a10f3a6f2baf691fd))
+- Import paths clippy flags at two segments by @bwks ([82983a2](https://github.com/bwks/sherpa/commit/82983a2cd183f1849551f09d58adae7ddbc6456a))
+- Import paths clippy flags at two segments by @bwks ([852d520](https://github.com/bwks/sherpa/commit/852d520b25a58b4687a7250effd62e23001093ca))
+- Import paths clippy flags at two segments by @bwks ([0a7492a](https://github.com/bwks/sherpa/commit/0a7492a5c6aa6392929f4967543b514575e79e96))
+- Import paths clippy flags at two segments by @bwks ([f41f6a1](https://github.com/bwks/sherpa/commit/f41f6a1b8be24e1b9b04d06407fd1d3c2cfd6218))
+- Import paths clippy flags at two segments by @bwks ([af1a6a9](https://github.com/bwks/sherpa/commit/af1a6a9bf6002690eb4231169e4019082a3d963f))
+- Import paths clippy flags at two segments by @bwks ([4ba828a](https://github.com/bwks/sherpa/commit/4ba828ad1c37c05cf7055fda45bc0c2086a6d784))
+- Import paths clippy flags at two segments by @bwks ([16a2c1f](https://github.com/bwks/sherpa/commit/16a2c1f4e36b11708bbb19d814649efa2872315e))
+- Import inline crate paths by @bwks ([683491c](https://github.com/bwks/sherpa/commit/683491c132aa0cce67fde4b45ba81833c98e003f))
+- Import inline crate paths by @bwks ([86d1fb9](https://github.com/bwks/sherpa/commit/86d1fb958fc3f755affe0a3c94e8a8b19dba8cdc))
+- Import inline crate paths by @bwks ([ad2ce04](https://github.com/bwks/sherpa/commit/ad2ce042b4380e7dcc308ae9450fc44a485af854))
+- Import inline crate paths by @bwks ([1fe52ca](https://github.com/bwks/sherpa/commit/1fe52ca94d6808a03d64344a5482e3f2a3702c50))
+- Import inline crate paths by @bwks ([5915b98](https://github.com/bwks/sherpa/commit/5915b98b1b83a362d995b6259902be0eb3f140ec))
+- Import inline crate paths by @bwks ([ff74778](https://github.com/bwks/sherpa/commit/ff7477895bd002605fe8eb60057d4d4a99de6640))
+- Import inline crate paths by @bwks ([503d1ab](https://github.com/bwks/sherpa/commit/503d1ab98c154d1ab8d10dd2e9facdf09c7e0668))
+- Import inline crate paths by @bwks ([68d64e8](https://github.com/bwks/sherpa/commit/68d64e8c4bee698f5443ebe5d770e10e6950237d))
+- Import inline crate paths by @bwks ([4245e97](https://github.com/bwks/sherpa/commit/4245e97b3da786eab0c5b83c8b8e315fe365eea9))
+- Import inline crate paths by @bwks ([4a227db](https://github.com/bwks/sherpa/commit/4a227db2d1416afa3722e56c2a0d74437c6e2db1))
+- Build FTDv day-0 JSON from the standard network inputs by @bwks ([45fca6a](https://github.com/bwks/sherpa/commit/45fca6ab3080d26843cce87900ae69c7bde9a323))
+- Rename sherpad doctor --boxes to --images by @bwks ([f760943](https://github.com/bwks/sherpa/commit/f76094382e72d5b07705916956deef56229f3af0))
+
+### Testing
+
+- The scanned alpine lab gives its containers the default data interfaces by @bwks ([c25107a](https://github.com/bwks/sherpa/commit/c25107a12c13d52c7405e7e32f2f08d6a6ba8c62))
+- Import toml's Value in the template tests (#683) by @bwks ([7f0985a](https://github.com/bwks/sherpa/commit/7f0985a56223d2abb701e335c0c414e84f711e66))
+- Leave no root-owned store status folder after a test (#683) by @bwks ([a01eeba](https://github.com/bwks/sherpa/commit/a01eeba0425a5c018427a67e29336f08bb41c978))
+- Lifecycle integration tests for node VMs (#683) by @bwks ([4d495b7](https://github.com/bwks/sherpa/commit/4d495b71dbca52fe4367f5f5097ef683d64a1735))
 
 ## [0.9.4] - 2026-11-25
 
