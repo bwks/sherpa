@@ -56,7 +56,7 @@ check_changelog() {
     cmp -s <(old_part header) <(new_part header) \
         || fail "git-cliff changed the CHANGELOG.md header."
 
-    first=$(new_part first | head -n 1)
+    first=$(new_part first | sed -n 1p)
     [[ "$first" == "## [${version}] - "* ]] \
         || fail "the first CHANGELOG.md section is \"${first}\", not ## [${version}]."
 
@@ -94,7 +94,7 @@ export GITHUB_TOKEN="$token"
 
 git fetch --quiet --tags origin || fail "cannot fetch the tags from origin."
 
-last=$(git tag --list 'v[0-9]*' --sort=-v:refname | head -n 1)
+last=$(git tag --list 'v[0-9]*' --sort=-v:refname | sed -n 1p)
 [ -n "$last" ] || fail "there is no v* tag to bump from."
 
 if [ "$#" -eq 1 ]; then
