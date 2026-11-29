@@ -22,7 +22,7 @@ flowchart LR
   subgraph host[Sherpa server]
     S[sherpad] -->|libvirt: domain, overlays, config drive| L[libvirtd]
     D[(server Docker: node image)] -->|docker save, once per version| ST[(IMAGES/MODEL/sandbox/VERSION/virtiob.qcow2, the version's Docker store)]
-    B[(IMAGES/flatcar_sandbox/VERSION/virtioa.qcow2, the imported base)] --> O[(NODE-LAB-hdd.qcow2 overlay)]
+    B[(IMAGES/flatcar_sandbox/virtual_machine/VERSION/virtioa.qcow2, the imported base)] --> O[(NODE-LAB-hdd.qcow2 overlay)]
     ST --> OD[(NODE-LAB-docker.qcow2 overlay)]
     T1[tap tpaN-LAB] <-->|eBPF redirect, netem| T2[tap of the peer node]
     M[brm-LAB bridge, lab management network]
@@ -50,7 +50,7 @@ flowchart LR
 - The base image is a node model of its own, `flatcar_sandbox`: Flatcar stable's OpenStack
   image, whose Ignition reads its config from a config drive. The user imports it as any VM
   image, with `sherpa server image import --model flatcar_sandbox`, and sandboxes and Docker
-  store VMs boot overlays of the default version, `IMAGES/flatcar_sandbox/VERSION/virtioa.qcow2`.
+  store VMs boot overlays of the default version, `IMAGES/flatcar_sandbox/virtual_machine/VERSION/virtioa.qcow2`.
   sherpad never changes the image.
 - `flatcar_sandbox` is no node model: a manifest node of it is refused
   (`TopologyError::SandboxBaseModel`), pointing to `flatcar_linux` for a Flatcar VM.
@@ -271,8 +271,8 @@ sequenceDiagram
   powers the VM off. sherpad waits for the report, then for the domain to stop, and removes the
   VM, its disk, its config drive and the archive. The user sees a progress message while a
   store is made, and another while waiting for a store another operation is making.
-- **Placed.** sherpad makes `IMAGES/MODEL/sandbox/VERSION/`, giving it and `sandbox/` mode
-  `0775`, the images folder's, and renames the `.part` into it as `virtiob.qcow2` with mode
+- **Placed.** sherpad makes each missing folder of `IMAGES/MODEL/sandbox/VERSION/` with mode
+  `0775`, `IMAGE_FOLDER_MODE`, and renames the `.part` into it as `virtiob.qcow2` with mode
   `0660`, the modes `sherpad doctor` sets (`sandbox_106`). When it does not own the `.part` or
   the folder is on another filesystem, it copies the `.part` to `virtiob.qcow2.part` beside it,
   writes it to disk and renames that onto `virtiob.qcow2` (`sandbox_107`), then deletes the pool
@@ -293,7 +293,7 @@ sequenceDiagram
   `sandbox/VERSION/` folder, and `sandbox/` with the model's last store
   (`image_lifecycle::remove_sandbox_store`, `image_delete_021`); a lab disk on the store, running
   or stopped, refuses both (`ensure_store_has_no_overlays`, `ImageHasOverlay`,
-  `image_delete_022`). Neither touches `IMAGES/MODEL/VERSION/` or another version's store.
+  `image_delete_022`). Neither touches another kind folder of the model or another version's store.
 
 ## Per node
 

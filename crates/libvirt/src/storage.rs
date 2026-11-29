@@ -362,14 +362,16 @@ mod tests {
         let overlay = "<volume type='file'><name>srx1-lab-hdd.qcow2</name>\
             <target><path>/opt/sherpa/libvirt/images/srx1-lab-hdd.qcow2</path>\
             <format type='qcow2'/></target>\
-            <backingStore><path>/opt/sherpa/images/juniper_vsrxv3/23.2/virtioa.qcow2</path>\
+            <backingStore><path>/opt/sherpa/images/juniper_srxv3/virtual_machine/23.2/virtioa.qcow2</path>\
             <format type='qcow2'/><permissions><mode>0644</mode></permissions></backingStore>\
             </volume>";
         assert_eq!(
             backed_volume(overlay).unwrap(),
             Some(BackedVolume {
                 name: "srx1-lab-hdd.qcow2".to_owned(),
-                backing_file: PathBuf::from("/opt/sherpa/images/juniper_vsrxv3/23.2/virtioa.qcow2"),
+                backing_file: PathBuf::from(
+                    "/opt/sherpa/images/juniper_srxv3/virtual_machine/23.2/virtioa.qcow2"
+                ),
             })
         );
         let copy = "<volume type='file'><name>srx1-lab.iso</name>\

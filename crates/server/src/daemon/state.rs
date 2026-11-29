@@ -3,7 +3,7 @@ use bollard::Docker;
 use dashmap::DashMap;
 use libvirt::Qemu;
 use shared::data::{Config, UpRequest};
-use shared::konst::{ADMIN_USERNAME, SHERPA_DB_FILE_PATH, SHERPA_USERNAME};
+use shared::konst::{ADMIN_USERNAME, SHERPA_DB_FILE_PATH};
 use std::env;
 use std::path::Path;
 use std::sync::Arc;
@@ -133,7 +133,6 @@ impl AppState {
 
         let admin_password = env::var(SHERPA_ADMIN_PASSWORD_ENV).ok();
         ensure_admin_account(&db, admin_password.as_deref()).await?;
-        warn_on_sherpa_logins(&db).await?;
 
         secure_storage();
 
@@ -205,37 +204,13 @@ pub async fn ensure_admin_account(db: &db::Database, admin_password: Option<&str
     Ok(())
 }
 
-/// Warn, once at startup, when nodes log in as `sherpa`: they have the
-/// published password and their lab's key until they are redeployed. Returns how many there are.
-///
-/// # Errors
-///
-/// Fails when the database cannot be read.
-#[instrument(skip(db))]
-pub async fn warn_on_sherpa_logins(db: &db::Database) -> Result<usize> {
-    let count = db::count_nodes_by_ssh_username(db, SHERPA_USERNAME)
-        .await
-        .context("Failed to count nodes that log in as sherpa")?;
-    if count > 0 {
-        tracing::warn!(
-            count,
-            "{count} lab nodes log in as '{SHERPA_USERNAME}' with its \
-             published password. Redeploy or recreate them to give them their owner's login"
-        );
-    }
-    Ok(count)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    use db::{DefaultRequest, LabDetails};
-    use shared::data::{ModelKind, NodeModel, SessionChannel};
-    use tokio::runtime::Builder;
+    use shared::data::SessionChannel;
 
     use crate::auth::session::SessionRejection;
-    use crate::log_capture::capture_log;
 
     #[test]
     fn jobs_are_visible_to_their_creator_and_admins_only() {
@@ -305,84 +280,5 @@ mod tests {
                 SessionLookup::Rejected(SessionRejection::Ended)
             ));
         }
-    }
-
-    /// A database with one lab holding `logins` nodes, each logging in as the given user.
-    async fn database_with_node_logins(logins: &[&str]) -> db::Database {
-        let db = db::open_in_memory().await.expect("open database");
-        db::apply_schema(&db).await.expect("apply schema");
-        let user = db::create_user(&db, "alice".to_owned(), "TestPass123!", false, vec![])
-            .await
-            .expect("user");
-        let networks = db::LabNetworks {
-            management_network: "172.31.1.0/24".to_owned(),
-            gateway_ipv4: "172.31.1.1".to_owned(),
-            router_ipv4: "172.31.1.2".to_owned(),
-            management_network_v6: None,
-            loopback_network_v6: None,
-            gateway_ipv6: None,
-            router_ipv6: None,
-        };
-        let lab = db::create_lab(
-            &db,
-            "Old",
-            "lab-0001",
-            &user,
-            &networks,
-            &LabDetails::default(),
-        )
-        .await
-        .expect("lab");
-        let image = db::upsert_node_image(
-            &db,
-            ModelKind::default_for(NodeModel::UbuntuLinux).node_config(),
-            DefaultRequest::Keep,
-        )
-        .await
-        .expect("image");
-        for (index, login) in (1u16..).zip(logins) {
-            let node = db::create_node(
-                &db,
-                &format!("node{index}"),
-                index,
-                image.id.clone().expect("image id"),
-                lab.id.clone().expect("lab id"),
-            )
-            .await
-            .expect("node");
-            db::update_node_ssh_username(&db, node.id.expect("node id"), Some(login))
-                .await
-                .expect("login");
-        }
-        db
-    }
-
-    #[test]
-    fn upgraded_labs_003_sherpad_warns_with_the_count_of_nodes_that_log_in_as_sherpa() {
-        let runtime = Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .expect("runtime");
-
-        let (count, output) = capture_log(|| {
-            runtime.block_on(async {
-                let db = database_with_node_logins(&["sherpa", "alice", "sherpa"]).await;
-                warn_on_sherpa_logins(&db).await.expect("count")
-            })
-        });
-        assert_eq!(count, 2);
-        assert!(output.contains("WARN"), "{output}");
-        assert!(output.contains("count=2"), "{output}");
-        assert!(output.contains("Redeploy or recreate them"), "{output}");
-
-        let (count, output) = capture_log(|| {
-            runtime.block_on(async {
-                let db = database_with_node_logins(&["alice"]).await;
-                warn_on_sherpa_logins(&db).await.expect("count")
-            })
-        });
-        assert_eq!(count, 0);
-        assert!(!output.contains("WARN"), "{output}");
-        assert!(!output.contains("Redeploy"), "{output}");
     }
 }

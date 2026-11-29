@@ -1283,7 +1283,7 @@ class Guest:
             _, output = self.command(["docker", "image", "inspect", "--format", "{{json .RepoDigests}}", image])
             digests[image] = json.loads(output)
         images = self.base / "images"
-        directory = images / tests["vm_image_model"] / tests["vm_image_version"]
+        directory = images / tests["vm_image_model"] / "virtual_machine" / tests["vm_image_version"]
         path = directory / "virtioa.qcow2"
         if not path.is_file() or digest(path) != tests["vm_image_sha256"]:
             directory.mkdir(parents=True, exist_ok=True)

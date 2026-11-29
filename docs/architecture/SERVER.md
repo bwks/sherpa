@@ -17,8 +17,9 @@ migrates the database, loads its key, requires the built-in `sherpa-admin` (crea
 `SHERPA_ADMIN_PASSWORD`), restricts storage. A secret or key
 that is damaged stops startup and is never replaced: a new secret would end every session, a new
 key would open nothing sealed. Before anything takes requests, `lab_lifecycle::recover` marks what
-the last run left mid-way, shared CPU pins are logged and stopped domains' consoles move to their
-sockets; then the scanner and the session sweeper start.
+the last run left mid-way, image version folders outside a kind folder move into theirs (see
+[Image folders](#image-folders)), shared CPU pins are logged and stopped domains' consoles move to
+their sockets; then the scanner and the session sweeper start.
 
 ### A Docker management network that is already there
 
@@ -313,6 +314,47 @@ the router nor the Tailscale gateway has a Docker restart policy, and sherpad st
 it starts, so a server reboot leaves both stopped until the lab is resumed. A whole-lab resume
 enrolls a gateway that is not connected and refuses one that is gone, as only `up` creates a
 gateway with a fresh identity.
+
+### Image folders
+
+Every path to an image file comes from `services::image_store::ImagePaths`; nothing else builds
+one. The images folder, `/opt/sherpa/images`, has one folder per model and in it one folder per
+kind that has files, `ImageKind`:
+
+| Path | Holds |
+|---|---|
+| `IMAGES/<model>/virtual_machine/<version>/virtioa.qcow2` | a VM image |
+| `IMAGES/<model>/unikernel/<version>/kernel.elf` or `disk.qcow2` | a unikernel image, by its boot mode |
+| `IMAGES/<model>/sandbox/<version>/virtiob.qcow2` | the sandbox Docker store of a container version (see [`SANDBOX.md`](SANDBOX.md)) |
+| `IMAGES/arista_eos/virtual_machine/aboot_iso/aboot.iso` | the Aboot ISO vEOS boots from |
+| `IMAGES/blank_disk/` | the blank disk templates (see [`ZTP.md`](ZTP.md#blank-disks)) |
+
+A container image is in Docker, so there is no `container` folder and `ImageKind` has no
+container kind. `sherpad init` makes each model's folder and its VM and unikernel kind folders.
+Every folder sherpad makes under the images folder, whether `init`, an import, a download, the
+move below or a sandbox store build makes it, is made by `ImagePaths::make_folder` and given
+`IMAGE_FOLDER_MODE` (`775`) at once, whatever the umask; a folder that is there is left as it is.
+`sandbox` and `aboot_iso` are refused as image versions (`validate_image_version`). Import and
+download write into the kind's version folder, and `StagedDisk::place` gives the file they write
+`IMAGE_FILE_MODE` before it is renamed into place, so a fresh image has the modes
+`sherpad doctor --images` sets; delete removes the image's file, then its version
+folder and its kind folder each once empty, so another kind's files are never touched. The scan
+walks `IMAGES/<model>/<kind>/<version>/` and adopts from each kind folder only that kind's file,
+skipping symlinks and `aboot_iso`.
+
+At start, `daemon::image_folders::move_image_folders` renames each folder at
+`IMAGES/<model>/<version>/` into the kind folder its `node_image` rows name, and `aboot_iso` into
+`arista_eos/virtual_machine/`. It moves by rename, so owners stay, then gives each folder it moved
+into place `IMAGE_FOLDER_MODE` and each file in it `IMAGE_FILE_MODE` (`660`) with `doctor`'s walk
+(`doctor::set_image_modes`), which skips symlinks; a kind or version folder it makes is `775`, as
+above, and `blank_disk` and the folders it leaves keep their modes. It does not check for lab disks built on an image:
+the update script refuses a server with a lab, running or down (`check_no_labs`, which reads the
+lab folders in `/opt/sherpa/labs`). A version recorded as both a VM and a unikernel (`generic`)
+has each image's file moved into its own kind's folder. What it cannot place stays where it is
+and is logged: a folder with no VM or unikernel row, an entry that is not a folder or is a link,
+a folder whose destination is there, and an entry of the images folder that is neither a model's
+folder nor `blank_disk`. It never deletes a file and never replaces one; a model folder holding
+only kind folders gives it nothing to do, so a second start moves nothing.
 
 ### Image service architecture
 

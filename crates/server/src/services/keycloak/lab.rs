@@ -34,18 +34,11 @@ pub(crate) const KEYCLOAK_DIR: &str = "keycloak";
 const KUBELOGIN_REDIRECT_URIS: [&str; 2] = ["http://localhost:8000", "http://localhost:18000"];
 /// The `master` realm admin Keycloak creates at its first start, Keycloak's own default name.
 const KEYCLOAK_ADMIN_USERNAME: &str = "admin";
-/// The realm user shared by Keycloak nodes with no admin of their own, with the password Sherpa
-/// published. A node's saved users lose it when the node gets its own admin. No Sherpa user can
-/// have the name, so it is never the lab owner.
-const LEGACY_SHARED_REALM_USER: &str = "sherpa";
-
-/// A Keycloak node's admin and realm users, saved as `<lab>/keycloak/<node>.toml`. A file with
-/// no admin leaves its node on the shared admin until it is redeployed.
+/// A Keycloak node's admin and realm users, saved as `<lab>/keycloak/<node>.toml`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct RealmCredentials {
     address: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    admin: Option<AdminCredential>,
+    admin: AdminCredential,
     users: Vec<KeycloakUser>,
 }
 
@@ -55,7 +48,7 @@ impl RealmCredentials {
             name: name.to_owned(),
             address: self.address,
             realm: KEYCLOAK_REALM.to_owned(),
-            admin: self.admin,
+            admin: Some(self.admin),
             users: self.users,
         }
     }
@@ -86,8 +79,7 @@ fn load_credentials(dir: &Path, node_name: &str) -> Result<Option<RealmCredentia
 /// node starts. A node keeps what was saved for it, across `redeploy`: Keycloak's database is
 /// in the container, so a redeployed node starts afresh with the same admin and users, and the
 /// owner's downloaded file stays right. A new node gets an admin and the lab owner as its realm
-/// user, each with a new password. A node saved with no admin of its own gets
-/// one, and loses the realm user with the published password.
+/// user, each with a new password.
 #[instrument(skip_all, fields(dir = %dir.display(), %node_name), level = "debug")]
 pub(crate) fn ensure_keycloak_credentials(
     dir: &Path,
@@ -95,34 +87,21 @@ pub(crate) fn ensure_keycloak_credentials(
     address: &str,
     owner: &str,
 ) -> Result<AdminCredential> {
-    let credentials = match load_credentials(dir, node_name)? {
-        Some(RealmCredentials {
-            admin: Some(admin), ..
-        }) => return Ok(admin),
-        Some(mut saved) => {
-            saved
-                .users
-                .retain(|user| user.username != LEGACY_SHARED_REALM_USER);
-            RealmCredentials {
-                admin: Some(new_admin()),
-                ..saved
-            }
-        }
-        None => RealmCredentials {
-            address: address.to_owned(),
-            admin: Some(new_admin()),
-            users: vec![KeycloakUser {
-                username: owner.to_owned(),
-                password: random_password(),
-            }],
-        },
+    if let Some(saved) = load_credentials(dir, node_name)? {
+        return Ok(saved.admin);
+    }
+    let credentials = RealmCredentials {
+        address: address.to_owned(),
+        admin: new_admin(),
+        users: vec![KeycloakUser {
+            username: owner.to_owned(),
+            password: random_password(),
+        }],
     };
     let content = toml::to_string(&credentials).context("Failed to serialize Keycloak users")?;
     write_file_with_permissions(&credentials_path(dir, node_name), content.as_bytes(), 0o600)
         .with_context(|| format!("Failed to save the users of Keycloak node '{node_name}'"))?;
-    credentials
-        .admin
-        .with_context(|| format!("Keycloak node '{node_name}' has no admin"))
+    Ok(credentials.admin)
 }
 
 /// A new `master` realm admin with a random password.
@@ -201,9 +180,7 @@ pub async fn ensure_keycloak_realm(
     let credentials = load_credentials(&keycloak_dir(lab_id), node_name)?.with_context(|| {
         format!("Keycloak node '{node_name}' has no saved admin; redeploy it to give it one")
     })?;
-    let admin = credentials.admin.as_ref().with_context(|| {
-        format!("Keycloak node '{node_name}' has no saved admin; redeploy it to give it one")
-    })?;
+    let admin = &credentials.admin;
 
     let token = client
         .admin_token(&admin.username, &admin.password)
@@ -310,7 +287,7 @@ mod tests {
         assert_eq!(admin.password.len(), 20);
 
         let saved = load_credentials(dir.path(), "kc01").unwrap().unwrap();
-        assert_eq!(saved.admin.as_ref(), Some(&admin));
+        assert_eq!(saved.admin, admin);
         assert_eq!(saved.address, ADDRESS);
         let usernames: Vec<&str> = saved
             .users
@@ -325,42 +302,6 @@ mod tests {
             .permissions()
             .mode();
         assert_eq!(mode & 0o777, 0o600);
-    }
-
-    #[test]
-    fn upgraded_labs_001_a_keycloak_node_from_before_its_own_admin_gets_one_and_loses_the_shared_user()
-     {
-        let dir = TempDir::new().unwrap();
-        // A 0.6 file: the shared realm user with the password every node had, and the owner.
-        let published = "old-shared-password";
-        let old = format!(
-            r#"address = "{ADDRESS}"
-
-[[users]]
-username = "sherpa"
-password = "{published}"
-
-[[users]]
-username = "alice"
-password = "owner-pw"
-"#
-        );
-        fs::write(credentials_path(dir.path(), "kc01"), old).unwrap();
-
-        let admin = ensure_keycloak_credentials(dir.path(), "kc01", ADDRESS, "alice").unwrap();
-        assert_eq!(admin.username, "admin");
-        assert_ne!(admin.password, published);
-        let saved = load_credentials(dir.path(), "kc01").unwrap().unwrap();
-        assert_eq!(saved.admin, Some(admin));
-        assert_eq!(
-            saved.users,
-            [KeycloakUser {
-                username: "alice".to_owned(),
-                password: "owner-pw".to_owned(),
-            }]
-        );
-        let content = fs::read_to_string(credentials_path(dir.path(), "kc01")).unwrap();
-        assert!(!content.contains(published), "{content}");
     }
 
     #[test]

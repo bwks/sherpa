@@ -22,7 +22,8 @@ sudo ./scripts/sherpa_install.sh
 - Creates sherpa user and groups
 - Sets up directory structure at `/opt/sherpa/`: the base folder and the binaries are root's,
   and `sherpa` owns only the folders `sherpad` writes
-- Creates the blank disk templates in `/opt/sherpa/images/blank_disk/` that node ZTP disks are
+- Creates the images folder, `/opt/sherpa/images`, and in it the blank disk templates in
+  `/opt/sherpa/images/blank_disk/` that node ZTP disks are
   copied from, each only if it is missing (see "Blank disks" in `docs/architecture/ZTP.md`)
 - Pulls the Sherpa router container image by the digest the script pins, tagged `:latest`
 - Installs the binaries, the sherpad systemd service and its environment file. Run again, it
@@ -37,6 +38,10 @@ sudo ./scripts/sherpa_install.sh
 Replaces the Sherpa binaries with the latest, or a given, release and restarts sherpad. It
 refuses, before changing anything, a server older than 0.5.0 whose data is still in SurrealDB:
 such a server updates to 0.5.12 first with that release's update script, which moves the data.
+It also refuses, before it downloads anything or stops sherpad, a server with a lab, running or
+down, naming each lab: a lab's disks are built on the images, which a release may move. A lab is
+a folder in `/opt/sherpa/labs`, which sherpad makes when it builds the lab and removes when it
+destroys it. Destroy every lab first. This holds for every update.
 
 It downloads the release while sherpad still runs, so a failed download changes nothing. With
 sherpad stopped, it copies the database and its key to a new folder in `/var/backups/sherpa`

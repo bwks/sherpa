@@ -272,7 +272,7 @@ mod tests {
     use super::*;
     use crate::konst::{SHERPA_CONSOLE_DIR, SHERPA_SANDBOX_RUN_DIR};
     use crate::services::image_lifecycle::lease_image;
-    use crate::services::image_store::ImagePaths;
+    use crate::services::image_store::{ImageKind, ImagePaths};
     use crate::services::node_ops;
 
     /// A lab's management network `198.18.250.0/24`, removed when dropped.
@@ -329,7 +329,8 @@ mod tests {
     /// The base image of the installed server: the latest `flatcar_sandbox` version in its
     /// images folder.
     async fn installed_base() -> SandboxBase {
-        let dir = Path::new(SHERPA_IMAGES_PATH).join(NodeModel::FlatcarSandbox.to_string());
+        let dir = ImagePaths::at(SHERPA_IMAGES_PATH)
+            .kind_dir(NodeModel::FlatcarSandbox, ImageKind::VirtualMachine);
         let version = fs::read_dir(&dir)
             .unwrap()
             .map(|entry| entry.unwrap().file_name().into_string().unwrap())
@@ -449,8 +450,11 @@ mod tests {
                 let _ = libvirt::delete_disk(&conn, &volume);
             }
             let _ = console::remove_console_dir(Path::new(SHERPA_CONSOLE_DIR), self.lab_id);
-            let test_version_store =
-                ImagePaths::installed().sandbox_store_dir(NodeModel::SonicLinux, self.lab_id);
+            let test_version_store = ImagePaths::installed().version_dir(
+                NodeModel::SonicLinux,
+                ImageKind::Sandbox,
+                self.lab_id,
+            );
             let _ = fs::remove_dir_all(&test_version_store);
             if let Some(models_stores) = test_version_store.parent() {
                 let _ = fs::remove_dir(models_stores);

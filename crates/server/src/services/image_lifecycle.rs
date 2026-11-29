@@ -14,6 +14,7 @@ use shared::data::{DiskImageCloneMethod, ModelKind, NodeConfig, NodeKind, NodeMo
 use shared::konst::VM_DISK_FILENAME;
 
 use crate::services::error::ServiceError;
+use crate::services::image_store::{ImageKind, ImagePaths, remove_empty_folder};
 
 /// The volumes of the storage pool built on a backing file, each an overlay disk and its base:
 /// what decides whether an image is in use by a lab disk, running or stopped.
@@ -96,17 +97,7 @@ pub(crate) fn remove_sandbox_store(store_dir: &Path) -> Result<()> {
         }
     }
     if let Some(stores) = store_dir.parent() {
-        match fs::remove_dir(stores) {
-            Ok(()) => {}
-            Err(error)
-                if matches!(
-                    error.kind(),
-                    ErrorKind::NotFound | ErrorKind::DirectoryNotEmpty
-                ) => {}
-            Err(error) => {
-                tracing::warn!(path = %stores.display(), %error, "Failed to remove the empty sandbox store folder");
-            }
-        }
+        remove_empty_folder(stores);
     }
     Ok(())
 }
@@ -179,9 +170,8 @@ pub(crate) fn validate_disk_method(
     if method.unwrap_or_default() == DiskImageCloneMethod::Copy {
         return Ok(());
     }
-    let path = Path::new(images_dir)
-        .join(image.model.to_string())
-        .join(&image.version)
+    let path = ImagePaths::at(images_dir)
+        .version_dir(image.model, ImageKind::VirtualMachine, &image.version)
         .join(VM_DISK_FILENAME);
     libvirt::read_qcow2_metadata(&path)
         .with_context(|| format!("Disk provisioning validation failed for node {node_name}"))?
@@ -291,6 +281,7 @@ mod tests {
         let directory = root
             .path()
             .join(image.model.to_string())
+            .join("virtual_machine")
             .join(&image.version);
         fs::create_dir_all(&directory).unwrap();
         let base = directory.join(VM_DISK_FILENAME);
@@ -346,8 +337,8 @@ mod tests {
 
     /// Two versions of a model, each with its base disk.
     fn two_versions(root: &Path) -> (PathBuf, PathBuf) {
-        let version = root.join("ubuntu_linux").join("24.04");
-        let other = root.join("ubuntu_linux").join("22.04");
+        let version = root.join("ubuntu_linux/virtual_machine/24.04");
+        let other = root.join("ubuntu_linux/virtual_machine/22.04");
         for dir in [&version, &other] {
             fs::create_dir_all(dir).unwrap();
             fs::write(dir.join(VM_DISK_FILENAME), "base").unwrap();
@@ -388,7 +379,7 @@ mod tests {
         let root = tempdir().unwrap();
         let removed = store(root.path(), "4.35.0F");
         let kept = store(root.path(), "4.35.1F");
-        let vm_version = root.path().join("arista_eos/4.35.0F");
+        let vm_version = root.path().join("arista_eos/virtual_machine/4.35.0F");
         fs::create_dir_all(&vm_version).unwrap();
         fs::write(vm_version.join(VM_DISK_FILENAME), "vm").unwrap();
 
@@ -443,11 +434,14 @@ mod tests {
      {
         let root = tempdir().unwrap();
         let new = root.path().join("arista_eos");
-        let version = new.join("4.33");
+        let version = new.join("virtual_machine/4.33");
         fs::create_dir_all(&version).unwrap();
         fs::write(version.join(VM_DISK_FILENAME), "base").unwrap();
         symlink(&new, root.path().join("arista_veos")).unwrap();
-        let old_path = root.path().join("arista_veos/4.33").join(VM_DISK_FILENAME);
+        let old_path = root
+            .path()
+            .join("arista_veos/virtual_machine/4.33")
+            .join(VM_DISK_FILENAME);
         let pool = TestPool(Mutex::new(vec![backed("veos1-lab-hdd.qcow2", &old_path)]));
         assert!(ensure_image_has_no_overlays(&pool, &version).is_err());
     }

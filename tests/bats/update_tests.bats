@@ -412,6 +412,48 @@ _run_secure_config_files() {
 }
 
 # ============================================================
+# Upgrade Check: no labs
+# ============================================================
+
+@test "update_script_031_a_server_with_a_lab_running_or_down_is_refused_naming_each_lab_before_anything_changes" {
+    _stub_update_commands
+    printf '#!/bin/bash\necho "$@" >> "%s/curl.args"\nexit 22\n' "${WORK_DIR}" > "${MOCK_BIN}/curl"
+    chmod +x "${MOCK_BIN}/curl"
+    mkdir -p "${WORK_DIR}/bin" "${WORK_DIR}/labs/ab12cd34" "${WORK_DIR}/labs/ef56gh78"
+    printf '#!/bin/bash\necho "sherpad 0.7.0"\n' > "${WORK_DIR}/bin/sherpad"
+    chmod +x "${WORK_DIR}/bin/sherpad"
+    chmod 700 "${WORK_DIR}"
+    sed -e "s|^SHERPA_BASE_DIR=.*|SHERPA_BASE_DIR='${WORK_DIR}'|" \
+        -e 's|^    check_root_privileges$|    :|' "${SCRIPT}" > "${WORK_DIR}/update.sh"
+
+    PATH="${MOCK_BIN}:${PATH}" run bash "${WORK_DIR}/update.sh" --version v0.7.1
+
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"Nothing was changed"* ]]
+    [[ "$output" == *"Lab ab12cd34"* ]]
+    [[ "$output" == *"Lab ef56gh78"* ]]
+    [[ "$output" == *"sherpa destroy"* ]]
+    # Nothing was fetched, sherpad was neither stopped nor started, no folder was made or
+    # changed, and the binary is the one that was there.
+    [ ! -e "${WORK_DIR}/curl.args" ]
+    [ ! -e "${WORK_DIR}/systemctl.args" ]
+    [ ! -e "${WORK_DIR}/images" ]
+    [ "$(stat -c %a "${WORK_DIR}")" = "700" ]
+    [ "$(cat "${WORK_DIR}/bin/sherpad")" = "$(printf '#!/bin/bash\necho "sherpad 0.7.0"')" ]
+}
+
+@test "update_script_032_a_server_with_no_lab_folder_passes_the_lab_check" {
+    _run_function "SHERPA_LABS_DIR='${WORK_DIR}/labs'; check_no_labs"
+    [ "$status" -eq 0 ]
+
+    mkdir -p "${WORK_DIR}/labs/not-a-lab-id" "${WORK_DIR}/labs/.hidden12"
+    touch "${WORK_DIR}/labs/ab12cd34"
+    _run_function "SHERPA_LABS_DIR='${WORK_DIR}/labs'; check_no_labs"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"No labs"* ]]
+}
+
+# ============================================================
 # Download first, back up, and go back on a failure
 # ============================================================
 

@@ -28,10 +28,10 @@ use super::guest::write_config_drive;
 use super::status::{Status, StatusWatch};
 use crate::daemon::storage::restrict_dir;
 use crate::konst::{
-    CONSOLE_GROUP, CONSOLE_LAB_DIR_MODE, IMAGE_FILE_MODE, IMAGE_FOLDER_MODE,
-    SANDBOX_STORE_FILENAME, SHERPA_SANDBOX_RUN_DIR,
+    CONSOLE_GROUP, CONSOLE_LAB_DIR_MODE, IMAGE_FILE_MODE, SANDBOX_STORE_FILENAME,
+    SHERPA_SANDBOX_RUN_DIR,
 };
-use crate::services::image_store::ImagePaths;
+use crate::services::image_store::{ImageKind, ImagePaths};
 
 /// The size of a Docker store: the image, and what each node of it writes.
 const STORE_DISK_GB: u16 = 32;
@@ -87,7 +87,7 @@ impl Store {
     /// The store's file in the images folder of `paths`.
     pub(crate) fn path(&self, paths: &ImagePaths) -> PathBuf {
         paths
-            .sandbox_store_dir(self.model, &self.version)
+            .version_dir(self.model, ImageKind::Sandbox, &self.version)
             .join(SANDBOX_STORE_FILENAME)
     }
 
@@ -226,7 +226,12 @@ async fn build_store(
         tracing::warn!(store = %path, error = %removal, "Cannot remove the VM that made a Docker store");
     }
     made?;
-    let moved = place_store(Path::new(&pool_path(&store.partial())), Path::new(&path)).await;
+    let moved = place_store(
+        &ImagePaths::installed(),
+        Path::new(&pool_path(&store.partial())),
+        Path::new(&path),
+    )
+    .await;
     if let Err(removal) = remove_store_vm(&host, &store, true).await {
         tracing::warn!(store = %path, error = %removal, "Cannot remove the partial Docker store");
     }
@@ -307,8 +312,8 @@ async fn make_store(host: &SandboxHost, base: &str, image: &str, store: &Store) 
     .context("The Docker store VM wait panicked")?
 }
 
-/// Move the finished store `partial` to `destination` in the images folder, making its folders
-/// with the images folder's mode: renamed when sherpad owns it and it is on the same filesystem,
+/// Move the finished store `partial` to `destination` in the images folder `paths`, making its
+/// folders with the image folder mode: renamed when sherpad owns it and it is on the same filesystem,
 /// and otherwise copied next to `destination` and renamed onto it, so the store is never seen
 /// half written. The store has an imported image's mode. A copy leaves `partial` for the caller
 /// to remove.
@@ -316,11 +321,11 @@ async fn make_store(host: &SandboxHost, base: &str, image: &str, store: &Store) 
 /// # Errors
 ///
 /// Fails when a folder cannot be made, or the store cannot be renamed or copied.
-async fn place_store(partial: &Path, destination: &Path) -> Result<()> {
+async fn place_store(paths: &ImagePaths, partial: &Path, destination: &Path) -> Result<()> {
     let folder = destination
         .parent()
         .with_context(|| format!("{} has no folder", destination.display()))?;
-    make_store_folders(folder).await?;
+    paths.make_folder(folder)?;
     let owned = fs::metadata(partial)
         .await
         .with_context(|| format!("Cannot read {}", partial.display()))?
@@ -349,20 +354,6 @@ async fn place_store(partial: &Path, destination: &Path) -> Result<()> {
     }
     copy_store(partial, destination).await?;
     tracing::info!(store = %destination.display(), owned, "Copied the Docker store to its folder");
-    Ok(())
-}
-
-/// Make `folder` and the missing folders above it, giving `folder` and its parent, the model's
-/// store folder, the images folder's mode.
-async fn make_store_folders(folder: &Path) -> Result<()> {
-    fs::create_dir_all(folder)
-        .await
-        .with_context(|| format!("Cannot create {}", folder.display()))?;
-    for dir in [Some(folder), folder.parent()].into_iter().flatten() {
-        fs::set_permissions(dir, Permissions::from_mode(IMAGE_FOLDER_MODE))
-            .await
-            .with_context(|| format!("Cannot set the mode of {}", dir.display()))?;
-    }
     Ok(())
 }
 
@@ -465,7 +456,7 @@ mod tests {
     use virt::domain::Domain;
 
     use super::*;
-    use crate::konst::UNIX_SOCKET_PATH_MAX;
+    use crate::konst::{IMAGE_FOLDER_MODE, UNIX_SOCKET_PATH_MAX};
     use crate::services::sandbox::remove_unfinished_builds;
 
     /// The mode bits of `path`.
@@ -476,9 +467,7 @@ mod tests {
     #[test]
     fn sandbox_105_a_store_is_the_versions_disk_in_the_models_sandbox_folder_of_the_images_folder()
     {
-        let paths = ImagePaths {
-            images: PathBuf::from("/opt/sherpa/images"),
-        };
+        let paths = ImagePaths::at("/opt/sherpa/images");
         let store = Store::of(NodeModel::AristaEos, "4.35.0F");
         assert_eq!(
             store.path(&paths),
@@ -527,12 +516,14 @@ mod tests {
         std_fs::set_permissions(&partial, Permissions::from_mode(0o600)).unwrap();
         let destination = root.path().join("arista_eos/sandbox/1/virtiob.qcow2");
 
-        place_store(&partial, &destination).await.unwrap();
+        place_store(&ImagePaths::at(root.path()), &partial, &destination)
+            .await
+            .unwrap();
 
         assert_eq!(std_fs::read(&destination).unwrap(), b"store");
         assert!(!partial.exists());
         assert_eq!(mode(&destination), IMAGE_FILE_MODE);
-        for folder in ["arista_eos/sandbox/1", "arista_eos/sandbox"] {
+        for folder in ["arista_eos/sandbox/1", "arista_eos/sandbox", "arista_eos"] {
             assert_eq!(
                 mode(&root.path().join(folder)),
                 IMAGE_FOLDER_MODE,

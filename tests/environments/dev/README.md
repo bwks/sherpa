@@ -249,7 +249,7 @@ generic paths on Alpine, Ubuntu and containers. Windows checks are run by the ho
 Windows box ([dev-windows](../dev-windows/README.md)).
 
 Some images need a file that an import does not bring: vEOS boots from the Aboot ISO,
-`/opt/sherpa/images/arista_eos/aboot_iso/aboot.iso` in the guest, and without it `sherpa up`
+`/opt/sherpa/images/arista_eos/virtual_machine/aboot_iso/aboot.iso` in the guest, and without it `sherpa up`
 fails for a VM `arista_eos` node. Each `[[images]]` entry in `images.toml` has a `model`, a
 `version` and a `source`, the disk's path under `/opt/sherpa/images` on the host. The source is
 its own key because the host runs a released Sherpa whose folder names can differ from the

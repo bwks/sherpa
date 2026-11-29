@@ -240,5 +240,5 @@ source = "windows_server/2022-20261026/virtioa.qcow2"
 
 # vEOS boots from the Aboot ISO; without it `sherpa up` fails for an arista_eos virtual machine.
 [[extra_files]]
-path = "arista_eos/aboot_iso/aboot.iso"
+path = "arista_eos/virtual_machine/aboot_iso/aboot.iso"
 source = "arista_eos/aboot_iso/aboot.iso"

@@ -16,7 +16,7 @@ use crate::services::error::ServiceError;
 use crate::services::image_lifecycle::{
     ensure_store_has_no_overlays, image_model_kind, lock_image, remove_sandbox_store,
 };
-use crate::services::image_store::ImagePaths;
+use crate::services::image_store::{ImageKind, ImagePaths};
 use crate::services::progress::ProgressSender;
 use crate::validate::validate_image_version;
 
@@ -49,7 +49,8 @@ pub async fn pull_container_image(
         "Pulling container image"
     );
 
-    let store_dir = ImagePaths::installed().sandbox_store_dir(request.model, &request.tag);
+    let store_dir =
+        ImagePaths::installed().version_dir(request.model, ImageKind::Sandbox, &request.tag);
     ensure_store_has_no_overlays(state.qemu.as_ref(), &store_dir)?;
     remove_sandbox_store(&store_dir)?;
 

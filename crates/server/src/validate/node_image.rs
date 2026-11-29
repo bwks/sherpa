@@ -1,6 +1,6 @@
 use anyhow::{Context, Result, bail};
 
-use crate::konst::SANDBOX_STORE_DIR;
+use crate::konst::{ABOOT_ISO_VERSION, SANDBOX_STORE_DIR};
 use crate::services::error::ServiceError;
 use shared::data::{ModelKind, NodeConfig};
 use shared::error::SharedError;
@@ -57,8 +57,9 @@ fn validate_interface_mtu(mtu: u16) -> Result<()> {
 /// Check an image version, which names the image's folder and its container tag.
 ///
 /// A version is 1 to 64 letters, digits, `.`, `_`, `+` or `-`, starting with a letter or digit,
-/// so it can never be a path such as `..` or `a/b`. It is never `sandbox`, the folder of a
-/// model's sandbox Docker stores beside its version folders.
+/// so it can never be a path such as `..` or `a/b`. It is never `sandbox`, the kind folder of a
+/// model's sandbox Docker stores, or `aboot_iso`, the folder of `arista_eos`'s Aboot ISO among its
+/// VM versions.
 ///
 /// # Errors
 ///
@@ -68,6 +69,13 @@ pub fn validate_image_version(version: &str) -> Result<()> {
         return Err(ServiceError::Invalid(format!(
             "Image version '{version}' is not allowed: the images folder keeps a model's sandbox \
              Docker stores in its '{SANDBOX_STORE_DIR}' folder. Use another version."
+        ))
+        .into());
+    }
+    if version == ABOOT_ISO_VERSION {
+        return Err(ServiceError::Invalid(format!(
+            "Image version '{version}' is not allowed: the images folder keeps the Aboot ISO of \
+             arista_eos in its '{ABOOT_ISO_VERSION}' folder. Use another version."
         ))
         .into());
     }
@@ -140,6 +148,15 @@ mod tests {
             "{error}"
         );
         for version in ["Sandbox", "sandbox1", "sandbox-1"] {
+            assert!(validate_image_version(version).is_ok(), "{version}");
+        }
+    }
+
+    #[test]
+    fn image_import_033_the_version_aboot_iso_the_folder_of_the_aboot_iso_is_refused() {
+        let error = validate_image_version("aboot_iso").unwrap_err();
+        assert!(error.to_string().contains("Aboot ISO"), "{error}");
+        for version in ["Aboot_iso", "aboot_iso1", "aboot"] {
             assert!(validate_image_version(version).is_ok(), "{version}");
         }
     }

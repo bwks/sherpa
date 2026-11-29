@@ -10,7 +10,7 @@ Other areas own what the installed system does once it runs:
 - The `[tailscale]` table of `sherpa.toml` is `tailnet_settings` in [tailnet.md](tailnet.md). The rest of the file is `server_config` here.
 - A node an earlier release defined with its consoles on TCP is `console_upgrade` in [consoles.md](consoles.md).
 - The current layout of a lab folder is [client-lab-files.md](client-lab-files.md). Moving an older layout into it is `lab_folder_upgrade` here.
-- Importing, scanning and choosing images is [images.md](images.md).
+- Importing, scanning and choosing images, and where each image file is (`image_layout`), is [images.md](images.md). Moving image folders an earlier release left into their kind folders is `image_kind_folders` here.
 - A node state, a lab status or an error code this release does not know reads as unknown: `node_state_015`, `lab_status_007`, `api_errors_005`.
 - `/health` and `sherpa server status` are `server_status` in [inspect-and-web-ui.md](inspect-and-web-ui.md).
 - The lab CA and the certificates of nodes are `config_delivery` in [ztp.md](ztp.md); the server's own certificate is `server_certificate` here.
@@ -37,7 +37,7 @@ Each behaviour lists its cases. A case is one test, whose name is its ID: `<beha
 | `/opt/sherpa/labs` | each lab's files | `2750 sherpa:sherpa` | install, update, sherpad |
 | `/opt/sherpa/libvirt` | the folder of the storage pool | `755 root:root` | install, update |
 | `/opt/sherpa/libvirt/images` | the storage pool: VM disks and ZTP media | `2750 sherpa:kvm` | install, update, sherpad |
-| `/opt/sherpa/images` | the node images | `775 sherpa:sherpa` | install, update |
+| `/opt/sherpa/images` | the node images, each in `<model>/<kind>/<version>/` | `775 sherpa:sherpa` | install, update; the model and kind folders `sherpad init` |
 | `/opt/sherpa/images/blank_disk` | the blank disk templates, which only sherpad, as `sherpa`, reads, to copy them | folder `775`, files `400`, `sherpa:sherpa` | install, update |
 | `/opt/sherpa/containers`, `bins`, `run` | sherpad's container and binary folders, its PID file and the console sockets | `755 sherpa:sherpa` | install, update |
 | `/etc/systemd/system/sherpad.service`, `/etc/logrotate.d/sherpad`, `/etc/tmpfiles.d/sherpa-thp.conf` | the service, log rotation, the transparent hugepages boot rule | `644 root` | install |
@@ -248,7 +248,7 @@ Each case builds a database at the schema version that stored the value, upgrade
 
 ## `update_script`: the update script installs a release over a running server, or leaves the installed one in place
 
-**Statement:** the update script fetches the release asked for, and pulls the router image it pins, while sherpad still runs, backs up the database and its key, replaces the binaries and starts sherpad again with the settings, accounts and data the server held, and when it cannot it says why and leaves, or puts back, the installed release's binaries, database and key, with sherpad running.
+**Statement:** the update script refuses, before it changes anything, a server with a lab, running or down; otherwise it fetches the release asked for, and pulls the router image it pins, while sherpad still runs, backs up the database and its key, replaces the binaries and starts sherpad again with the settings, accounts and data the server held, and when it cannot it says why and leaves, or puts back, the installed release's binaries, database and key, with sherpad running.
 **Relied on by:** the admin. **Priority:** P0.
 
 | Case | What it shows | Level |
@@ -283,6 +283,8 @@ Each case builds a database at the schema version that stored the value, upgrade
 | 028 | `--version` with no value, or followed by another option, is an error that says so and shows the usage | unit (bats) |
 | 029 | The router image is pulled by the digest this release's install script pins and tagged with the name sherpad runs it by; a pull that fails stops the update | unit (bats) |
 | 030 | The router image is pulled before sherpad is stopped, also when there is nothing to update, and the closing summary names it by its digest (no test yet) | e2e (fresh VM) |
+| 031 | A server with a lab folder, whether the lab runs or is down, is refused naming each lab and how to destroy it, before anything is fetched, any folder changes or sherpad is stopped, whatever the installed and the asked-for release | unit (bats) |
+| 032 | A server with no labs folder, or one holding no lab's folder, passes that check | unit (bats) |
 
 ## `uninstall_script`: the uninstall script removes the service and only the data it is told to
 
@@ -369,17 +371,37 @@ The script finds a lab's resources as sherpad does, without sherpad running: the
 
 Retired: sherpad does not move image folders. Cases 001 to 009 are retired, and their numbers stay taken.
 
-## `upgraded_labs`: a lab an older release built keeps working, and sherpad says what needs the user
+## `image_kind_folders`: sherpad moves each image version folder into its kind folder at start
 
-**Statement:** a lab built by an older release is listed, changed and destroyed by this one, the secrets saved for it still serve it, and sherpad warns of nodes that still have a login this release gives no node.
+**Statement:** at start, sherpad renames each folder at `IMAGES/<model>/<version>/` to `IMAGES/<model>/<kind>/<version>/`, the kind taken from the version's `node_image` rows, and `IMAGES/arista_eos/aboot_iso/` to `IMAGES/arista_eos/virtual_machine/aboot_iso/`; it changes no owner of what it moves, sets each folder it moves into place to `775` and each file in it to `660` without following a symlink, makes each kind or version folder it needs `775`, replaces nothing, deletes no file, leaves and logs a folder with no VM or unikernel row and any entry it does not know, and leaves `blank_disk`, `sandbox` and the kind folders as they are, so a second start moves nothing.
+**Relied on by:** the admin after an update, every lab built from an image after it. **Priority:** P0.
+
+| Case | What it shows | Level |
+|---|---|---|
+| 001 | A VM and a unikernel version folder move into their kind folders by rename, with every file in them and the files themselves kept | integration |
+| 002 | A version recorded both as a VM and as a unikernel has each image's file moved into its own kind folder; a file of no image stays in the old folder, which is logged | integration |
+| 003 | The `arista_eos` Aboot ISO folder moves to `virtual_machine/aboot_iso` | integration |
+| 004 | `blank_disk`, a model's `sandbox` folder and a kind folder are left as they are, with no warning | integration |
+| 005 | A version folder with no row, or with only a container row, is left where it is and logged with its path and where to move it | integration |
+| 006 | A file or a link in a model's folder, and a folder or file in the images folder that is no model's, is left where it is and logged | integration |
+| 007 | A folder whose destination is already there is left where it is, the destination is unchanged, and it is logged | integration |
+| 008 | A second start moves nothing and logs no move | integration |
+| 009 | After an update of a server with images from an earlier release, the images are in their kind folders and labs come up from them (no test yet) | e2e (fresh VM) |
+| 010 | Each kind folder and version folder the move makes is `775` as soon as it is made | integration |
+| 011 | Each version folder and the Aboot ISO folder the move moves, at `755`, is `775`, and each image file it moves, at `644`, is `660` | integration |
+| 012 | `blank_disk` and a version folder the move leaves keep their folder and file modes | integration |
+
+## `upgraded_labs`: a lab an older release built keeps working
+
+**Statement:** a lab built by an older release is listed, changed and destroyed by this one, and the secrets saved for it still serve it.
 **Relied on by:** the user after an update, the admin. **Priority:** P1.
 
 | Case | What it shows | Level |
 |---|---|---|
-| 001 | A Keycloak node whose saved credentials have no administrator of its own gets one at its next start, with a new password, and the saved file no longer holds the user `sherpa` or its password | unit |
+| 001 | Retired: no lab survives an update (`update_script_031`), so no Keycloak node has credentials saved without an administrator | — |
 | 002 | A lab CA saved with its subject in another order still issues node certificates that chain to it | unit |
-| 003 | At start sherpad warns once, with the count, when nodes still log in as `sherpa`, and says to redeploy them; with none it says nothing (no test of the warning yet: the test there shows the count of none) | integration |
-| 004 | A lab brought up before an update is inspected, taken down, resumed and destroyed after it (no test yet) | e2e (fresh VM) |
+| 003 | Retired: no lab survives an update (`update_script_031`), so no node logs in as `sherpa` | — |
+| 004 | Retired: the update script refuses a server with a lab; see `update_script_031` | — |
 
 ## `lab_folder_upgrade`: the CLI moves an older client's lab files into `.sherpa` before it uses the folder
 

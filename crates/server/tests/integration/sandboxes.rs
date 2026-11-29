@@ -122,7 +122,9 @@ async fn register_image(
 /// Register the newest `flatcar_sandbox` version in the server's images folder as the default,
 /// the base image sandboxes boot.
 async fn register_base_image(server: &TestServer) -> Result<()> {
-    let dir = Path::new(SHERPA_IMAGES_PATH).join(NodeModel::FlatcarSandbox.to_string());
+    let dir = Path::new(SHERPA_IMAGES_PATH)
+        .join(NodeModel::FlatcarSandbox.to_string())
+        .join(NodeKind::VirtualMachine.to_string());
     let mut versions = Vec::new();
     for entry in fs::read_dir(&dir).with_context(|| {
         format!(

@@ -148,11 +148,10 @@ mod tests {
     use super::*;
     use crate::persistence::{enum_text, key_of, new_key};
     use crate::{
-        DefaultRequest, LabDetails, LabNetworks, ServerKeyLab, count_nodes_by_ssh_username,
-        create_lab, create_user, device_password_set, find_lab, find_node_image_by_id, find_user,
-        get_user, list_cpu_pins, list_labs_by_user, list_locked_usernames, list_node_images,
-        list_nodes_by_lab, list_users, open_in_memory, read_lab_definition, update_node_image,
-        upsert_node_image,
+        DefaultRequest, LabDetails, LabNetworks, ServerKeyLab, create_lab, create_user,
+        device_password_set, find_lab, find_node_image_by_id, find_user, get_user, list_cpu_pins,
+        list_labs_by_user, list_locked_usernames, list_node_images, list_nodes_by_lab, list_users,
+        open_in_memory, read_lab_definition, update_node_image, upsert_node_image,
     };
 
     /// The model names migration 0031 renames, each with the model and kind it becomes.
@@ -2183,7 +2182,6 @@ mod tests {
                 ("n1".to_owned(), Some("alice".to_owned())),
             ]
         );
-        assert_eq!(count_nodes_by_ssh_username(&db, "sherpa").await.unwrap(), 1);
     }
 
     #[tokio::test]

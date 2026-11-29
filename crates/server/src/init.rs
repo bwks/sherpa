@@ -27,6 +27,7 @@ use crate::konst::{
     SHERPA_ADMIN_PASSWORD_ENV, SHERPA_BLANK_DISK_DIR, SHERPA_CONFIG_FILE_PATH,
     SHERPA_DB_BACKUP_PATH, SHERPA_DB_PATH,
 };
+use crate::services::image_store::{ImageKind, ImagePaths};
 use crate::validate::{
     validate_management_prefix_ipv4, validate_management_prefix_ipv6, validate_service_account,
 };
@@ -76,12 +77,15 @@ pub async fn init(
     create_dir(SHERPA_DB_PATH)?;
     create_dir(SHERPA_DB_BACKUP_PATH)?;
     create_dir(SHERPA_IMAGES_PATH)?;
-    create_dir(&format!("{SHERPA_IMAGES_PATH}/{SHERPA_BLANK_DISK_DIR}"))?;
+    let images = ImagePaths::installed();
+    images.make_folder(&images.images.join(SHERPA_BLANK_DISK_DIR))?;
 
-    // Create image subdirectories for each node model
     term_msg_underline("Creating Node Image Directories");
     for model in NodeModel::to_vec() {
-        create_dir(&format!("{SHERPA_IMAGES_PATH}/{model}"))?;
+        images.make_folder(&images.images.join(model.to_string()))?;
+        for image_kind in model.kinds().iter().filter_map(|&kind| ImageKind::of(kind)) {
+            images.make_folder(&images.kind_dir(model, image_kind))?;
+        }
     }
 
     // Create container image directories from default config

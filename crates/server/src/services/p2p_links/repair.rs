@@ -364,9 +364,10 @@ mod tests {
     use crate::daemon::link_states::LinkStates;
     use crate::daemon::unreadable_ends::UnreadableEnds;
     use crate::log_capture::capture_log;
+    use crate::services::image_store::{ImageKind, ImagePaths};
     use crate::services::node_lifecycle::query_runtimes;
     use shared::data::{BridgeKind, DbNode, LinkImpairment, NodeKind, NodeModel, NodeState};
-    use shared::konst::{SHERPA_IMAGES_PATH, SHERPA_STORAGE_POOL_PATH};
+    use shared::konst::{SHERPA_STORAGE_POOL_PATH, VM_DISK_FILENAME};
 
     fn node(name: &str) -> DbNode {
         DbNode {
@@ -1376,14 +1377,18 @@ chmod +x /var/lib/cloud/scripts/per-boot/carrier.sh
 
     /// The `alpine_linux` VM image: the first version installed.
     fn alpine_vm_image() -> String {
-        let dir = format!("{SHERPA_IMAGES_PATH}/alpine_linux");
+        let paths = ImagePaths::installed();
+        let dir = paths.kind_dir(NodeModel::AlpineLinux, ImageKind::VirtualMachine);
         let version = fs::read_dir(&dir)
             .expect("the alpine_linux image is installed")
             .filter_map(Result::ok)
             .map(|entry| entry.file_name().to_string_lossy().into_owned())
             .min()
             .expect("an alpine_linux version");
-        format!("{dir}/{version}/virtioa.qcow2")
+        dir.join(version)
+            .join(VM_DISK_FILENAME)
+            .to_string_lossy()
+            .into_owned()
     }
 
     /// A VM (`vm1`) and an alpine container (`ctr1`) joined by a P2p link, checked by scans

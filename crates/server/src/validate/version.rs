@@ -1,12 +1,12 @@
 use anyhow::{Context, Result, bail};
 use std::collections::HashMap;
-use std::path::Path;
 
-use shared::data::{KindSettings, ModelKind, NodeConfig, NodeKind, NodeModel};
-use shared::util::image_filename;
+use shared::data::{ModelKind, NodeConfig, NodeKind, NodeModel};
+use shared::util::{image_filename, path_to_string};
 use topology::Node;
 
 use crate::services::error::{SandboxRefusal, ServiceError, VERSION_CHECK_FAILED};
+use crate::services::image_store::ImagePaths;
 
 /// Validate and resolve node versions and images
 ///
@@ -105,13 +105,7 @@ pub fn validate_and_resolve_node_versions(
                 )?);
             }
             NodeKind::VirtualMachine | NodeKind::Unikernel => {
-                validate_disk_image(
-                    &node.name,
-                    node.model,
-                    &resolved_version,
-                    images_dir,
-                    &node_image.settings,
-                )?;
+                validate_disk_image(&node.name, node_image, &resolved_version, images_dir)?;
             }
         }
 
@@ -202,16 +196,18 @@ pub fn validate_sandbox_image(
 /// Validate disk image file exists on filesystem for VMs and unikernels.
 fn validate_disk_image(
     node_name: &str,
-    model: NodeModel,
+    node_image: &NodeConfig,
     version: &str,
     images_dir: &str,
-    settings: &KindSettings,
 ) -> Result<()> {
-    let filename = image_filename(settings).with_context(|| {
+    let model = node_image.model;
+    let filename = image_filename(&node_image.settings).with_context(|| {
         format!("Node '{node_name}' (model: {model}) is a container, which has no disk image")
     })?;
-    let disk_path = format!("{images_dir}/{model}/{version}/{filename}");
-    let path = Path::new(&disk_path);
+    let path = ImagePaths::at(images_dir)
+        .disk_version_dir(model, node_image.kind(), version)?
+        .join(filename);
+    let disk_path = path_to_string(&path);
 
     if path.exists() {
         tracing::debug!(
@@ -233,7 +229,7 @@ fn validate_disk_image(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use shared::data::ContainerSettings;
+    use shared::data::{ContainerSettings, KindSettings};
     use std::slice;
 
     /// An image of `model` as `kind` at `version`, not the default; a container's repo is
@@ -266,12 +262,9 @@ mod tests {
     fn image_selection_006_a_vm_image_whose_file_is_gone_is_refused_naming_its_path() {
         let result = validate_disk_image(
             "vm1",
-            NodeModel::AristaEos,
+            &ModelKind::default_for(NodeModel::AristaEos).node_config(),
             "4.28.0F",
             "/tmp/nonexistent_sherpa_images",
-            &ModelKind::default_for(NodeModel::AristaEos)
-                .node_config()
-                .settings,
         );
         assert_eq!(
             result.unwrap_err().downcast_ref::<ServiceError>(),
@@ -279,23 +272,20 @@ mod tests {
                 node: "vm1".to_owned(),
                 model: NodeModel::AristaEos,
                 version: "4.28.0F".to_owned(),
-                path: "/tmp/nonexistent_sherpa_images/arista_eos/4.28.0F/virtioa.qcow2".to_owned(),
+                path: "/tmp/nonexistent_sherpa_images/arista_eos/virtual_machine/4.28.0F/virtioa.qcow2".to_owned(),
             })
         );
 
         let result = validate_disk_image(
             "vm1",
-            NodeModel::RockyLinux,
+            &ModelKind::default_for(NodeModel::RockyLinux).node_config(),
             "9.3",
             "/opt/images",
-            &ModelKind::default_for(NodeModel::RockyLinux)
-                .node_config()
-                .settings,
         );
         assert!(matches!(
             result.unwrap_err().downcast_ref::<ServiceError>(),
             Some(ServiceError::DiskImageNotFound { path, .. })
-                if path == "/opt/images/rocky_linux/9.3/virtioa.qcow2"
+                if path == "/opt/images/rocky_linux/virtual_machine/9.3/virtioa.qcow2"
         ));
     }
 
@@ -307,17 +297,16 @@ mod tests {
         ] {
             let result = validate_disk_image(
                 "uk1",
-                model,
+                &ModelKind::default_for(model).node_config(),
                 "latest",
                 "/opt/images",
-                &ModelKind::default_for(model).node_config().settings,
             );
             let error = result.unwrap_err();
             assert!(
                 matches!(
                     error.downcast_ref::<ServiceError>(),
                     Some(ServiceError::DiskImageNotFound { path, .. })
-                        if *path == format!("/opt/images/{model}/latest/{file}")
+                        if *path == format!("/opt/images/{model}/unikernel/latest/{file}")
                 ),
                 "{model}: {error}"
             );
