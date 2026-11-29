@@ -33,11 +33,13 @@ use crate::api::build_router;
 use crate::api::handlers::get_certificate_handler;
 use crate::api::websocket;
 use crate::auth::session;
+use crate::daemon::image_folders;
 use crate::daemon::metrics::Metrics;
 use crate::daemon::pidfile::{SHERPAD_LOG_FILE_PATH, open_log_file};
 use crate::daemon::state::AppState;
 use crate::konst::{SHERPA_CONFIG_FILE_PATH, SHERPA_SANDBOX_RUN_DIR};
 use crate::services::console;
+use crate::services::image_store::ImagePaths;
 use crate::services::lab_lifecycle::{self, Recovery};
 use crate::services::node_resources;
 use crate::services::sandbox;
@@ -285,6 +287,15 @@ pub async fn run_server(foreground: bool) -> Result<()> {
             failed_nodes = recovery.failed_nodes,
             errors = recovery.errors,
             "Recovered labs and nodes left mid-operation when the server last stopped"
+        );
+    }
+
+    // Before anything reads an image, so every image is in its kind folder.
+    if let Err(error) = image_folders::move_image_folders(&state.db, &ImagePaths::installed()).await
+    {
+        tracing::error!(
+            error = %format!("{error:#}"),
+            "Cannot move the image folders into their kind folders; images outside them are not found"
         );
     }
 

@@ -20,20 +20,19 @@ use shared::data::{
     ScanImagesRequest, ScanImagesResponse, ScannedImage, SetDefaultImageRequest,
     SetDefaultImageResponse, ShowImageRequest, ShowImageResponse, SkippedModel, StatusKind,
 };
-use shared::konst::SHERPA_IMAGES_PATH;
 use shared::util::{file_exists, image_filename};
 
 use tracing::instrument;
 
 use crate::daemon::state::AppState;
-use crate::konst::SANDBOX_STORE_DIR;
+use crate::konst::ABOOT_ISO_VERSION;
 use crate::services::container_scan::{ScanTarget, plan_container_scan, tagged_versions};
 use crate::services::error::{ServiceError, Unexpected};
 use crate::services::image_lifecycle::{
     BackedVolumes, ensure_image_has_no_overlays, ensure_store_has_no_overlays, image_model_kind,
     lock_image, remove_sandbox_store,
 };
-use crate::services::image_store::{ExistingDisk, ImagePaths, PlacedDisk, StagedDisk};
+use crate::services::image_store::{ExistingDisk, ImageKind, ImagePaths, PlacedDisk, StagedDisk};
 use crate::services::progress::ProgressSender;
 use crate::validate::{validate_image_scan, validate_image_version};
 
@@ -151,7 +150,8 @@ async fn import_container_image(
         "Importing container image from tar archive"
     );
 
-    let store_dir = ImagePaths::installed().sandbox_store_dir(request.model, &request.version);
+    let store_dir =
+        ImagePaths::installed().version_dir(request.model, ImageKind::Sandbox, &request.version);
     ensure_store_has_no_overlays(state.qemu.as_ref(), &store_dir)?;
     remove_sandbox_store(&store_dir)?;
     let _ = progress.send_status(
@@ -224,7 +224,7 @@ async fn import_disk_image(
     let kind = db_config.kind();
     let filename = image_filename(&db_config.settings)
         .with_context(|| format!("{} is a container image, which has no disk", request.model))?;
-    let version_dir = paths.version_dir(request.model, &request.version);
+    let version_dir = paths.disk_version_dir(request.model, kind, &request.version)?;
     let version_disk = version_dir.join(filename);
 
     let source_len = fs::metadata(&request.src)
@@ -496,129 +496,105 @@ impl ModelScan {
     }
 }
 
-/// Scan `images_dir/<model>/<version>/` for VM and unikernel disk images.
+/// Scan `IMAGES/<model>/<kind>/<version>/` for VM and unikernel disk images, each kind folder
+/// for its own kind's disk only.
 #[instrument(skip_all, level = "debug")]
 async fn scan_disk_images(
     request: &ScanImagesRequest,
     state: &AppState,
     tally: &mut ScanTally,
 ) -> Result<()> {
-    let images_dir = SHERPA_IMAGES_PATH.to_owned();
-
-    // Read model directories from the images dir
-    let mut model_entries = fs::read_dir(&images_dir)
-        .await
-        .context(format!("Failed to read images directory: {images_dir}"))?;
+    let paths = ImagePaths::installed();
+    let mut model_entries = fs::read_dir(&paths.images).await.with_context(|| {
+        format!(
+            "Failed to read images directory: {}",
+            paths.images.display()
+        )
+    })?;
 
     while let Some(entry) = model_entries
         .next_entry()
         .await
         .context("Failed to read directory entry")?
     {
-        // Skip non-directories
-        let Ok(metadata) = entry.metadata().await else {
-            continue;
-        };
-        if !metadata.is_dir() {
+        if !entry.file_type().await.is_ok_and(|kind| kind.is_dir()) {
             continue;
         }
-
         let dir_name = entry.file_name().to_string_lossy().to_string();
-
-        // Try to parse the directory name as a NodeModel
-        let model: NodeModel = if let Ok(m) = dir_name.parse() {
-            m
-        } else {
+        let Ok(model) = dir_name.parse::<NodeModel>() else {
             tracing::debug!("Skipping non-model directory: {}", dir_name);
             continue;
         };
 
-        // A model's folder holds the disks of its virtual machine and unikernel kinds, each
-        // kind under its own file name in a version folder. Containers live in Docker.
-        let model_dir = format!("{images_dir}/{dir_name}");
         for &kind in model.kinds() {
-            if kind == NodeKind::Container || request.kind.is_some_and(|filter| filter != kind) {
+            if request.kind.is_some_and(|filter| filter != kind) {
                 continue;
             }
+            let Some(image_kind) = ImageKind::of(kind) else {
+                continue;
+            };
             let model_kind = ModelKind::new(model, Some(kind))?;
             let mut scan = ModelScan::new(&state.db, model_kind, "node_image").await?;
-            scan_version_dirs(&state.db, &mut scan, &model_dir, request.dry_run, tally).await?;
+            let kind_dir = paths.kind_dir(model, image_kind);
+            scan_version_dirs(&state.db, &mut scan, &kind_dir, request.dry_run, tally).await?;
         }
     }
     Ok(())
 }
 
-/// Scan a model directory's version subdirectories for its disk image. Symlinked directories
-/// and the folder of the model's sandbox Docker stores are skipped.
+/// Scan a kind folder's version folders, skipping symlinks and the Aboot ISO folder, for the
+/// disk image of the scan's kind.
 async fn scan_version_dirs(
     database: &Database,
     scan: &mut ModelScan,
-    model_dir: &str,
+    kind_dir: &Path,
     dry_run: bool,
     tally: &mut ScanTally,
 ) -> Result<()> {
-    let mut version_entries = match fs::read_dir(model_dir).await {
+    let mut version_entries = match fs::read_dir(kind_dir).await {
         Ok(entries) => entries,
-        Err(e) => {
-            tracing::warn!("Failed to read model directory {}: {}", model_dir, e);
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => {
+            tracing::warn!(path = %kind_dir.display(), %error, "Failed to read a kind folder");
             return Ok(());
         }
     };
+    let filename = image_filename(&scan.config.settings).with_context(|| {
+        format!(
+            "{} is a container image, which has no disk",
+            scan.model_kind
+        )
+    })?;
 
     while let Some(version_entry) = version_entries
         .next_entry()
         .await
         .context("Failed to read version directory entry")?
     {
-        let Ok(version_metadata) = version_entry.metadata().await else {
-            continue;
-        };
-
-        // Skip symlinks and non-directories
-        if !version_metadata.is_dir() || version_metadata.file_type().is_symlink() {
-            continue;
-        }
-
-        // Also check via symlink_metadata to catch symlinked directories
-        let Ok(symlink_meta) = fs::symlink_metadata(version_entry.path()).await else {
-            continue;
-        };
-        if symlink_meta.file_type().is_symlink() {
+        // `file_type` does not follow a symlink, so a symlinked folder is not a directory here.
+        if !version_entry
+            .file_type()
+            .await
+            .is_ok_and(|kind| kind.is_dir())
+        {
             continue;
         }
-
         let version = version_entry.file_name().to_string_lossy().to_string();
-        if version == SANDBOX_STORE_DIR {
+        if version == ABOOT_ISO_VERSION {
             continue;
         }
-        let filename = image_filename(&scan.config.settings).with_context(|| {
-            format!(
-                "{} is a container image, which has no disk",
-                scan.model_kind
-            )
-        })?;
-        let disk_path = format!("{model_dir}/{version}/{filename}");
-
-        // Check if image file exists in this version directory
-        if !file_exists(&disk_path) {
+        let disk_path = version_entry.path().join(filename);
+        if !fs::try_exists(&disk_path).await.unwrap_or(false) {
             tracing::debug!(
                 "No {} found for model={} version={}",
                 filename,
-                scan.model_kind.model(),
+                scan.model_kind,
                 version
             );
             continue;
         }
 
-        scan_version(
-            database,
-            scan,
-            version,
-            Some(PathBuf::from(disk_path)),
-            dry_run,
-            tally,
-        )
-        .await?;
+        scan_version(database, scan, version, Some(disk_path), dry_run, tally).await?;
     }
     Ok(())
 }
@@ -1111,7 +1087,7 @@ async fn download_disk_image(
     let kind = db_config.kind();
     let filename = image_filename(&db_config.settings)
         .with_context(|| format!("{} is a container image, which has no disk", request.model))?;
-    let version_dir = paths.version_dir(request.model, &request.version);
+    let version_dir = paths.disk_version_dir(request.model, kind, &request.version)?;
     let version_disk = version_dir.join(filename);
     fs::create_dir_all(&version_dir)
         .await
@@ -1207,6 +1183,7 @@ mod tests {
     use axum::routing::get;
     use futures_util::stream;
     use libvirt::BackedVolume;
+    use shared::konst::{UNIKERNEL_DISK_FILENAME, UNIKERNEL_KERNEL_FILENAME, VM_DISK_FILENAME};
     use std::fs;
     use std::io;
     use tokio::net::TcpListener;
@@ -1373,9 +1350,7 @@ mod tests {
     }
 
     fn test_paths(root: &Path) -> ImagePaths {
-        ImagePaths {
-            images: root.join("images"),
-        }
+        ImagePaths::at(root.join("images"))
     }
 
     /// A storage pool of these volumes, for tests.
@@ -1390,7 +1365,7 @@ mod tests {
     fn disk_path(paths: &ImagePaths, version: &str) -> PathBuf {
         let config = ModelKind::default_for(NodeModel::UbuntuLinux).node_config();
         paths
-            .version_dir(config.model, version)
+            .version_dir(config.model, ImageKind::VirtualMachine, version)
             .join(image_filename(&config.settings).unwrap())
     }
 
@@ -1437,19 +1412,69 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn image_import_001_an_imported_disk_is_in_the_images_directory_and_recorded() {
+    async fn image_import_031_an_imported_disk_is_in_its_kinds_folder_and_recorded() {
         let root = tempfile::tempdir().unwrap();
         let paths = test_paths(root.path());
         let source = root.path().join("source.qcow2");
         fs::write(&source, b"whole image").unwrap();
         let database = schema_db().await;
 
-        import_disk(&database, &paths, &source, "1").await.unwrap();
+        let response = import_disk(&database, &paths, &source, "1").await.unwrap();
 
-        assert_eq!(fs::read(disk_path(&paths, "1")).unwrap(), b"whole image");
+        let disk = root
+            .path()
+            .join("images/ubuntu_linux/virtual_machine/1/virtioa.qcow2");
+        assert_eq!(fs::read(&disk).unwrap(), b"whole image");
+        assert_eq!(response.image_path, disk.to_string_lossy());
         assert!(recorded(&database, "1").await.is_some());
-        let version_dir = paths.version_dir(NodeModel::UbuntuLinux, "1");
-        assert_eq!(fs::read_dir(version_dir).unwrap().count(), 1);
+        assert_eq!(fs::read_dir(disk.parent().unwrap()).unwrap().count(), 1);
+    }
+
+    #[tokio::test]
+    async fn image_import_032_a_vm_and_a_unikernel_of_one_model_at_one_version_each_have_their_kinds_folder()
+     {
+        let root = tempfile::tempdir().unwrap();
+        let paths = test_paths(root.path());
+        let database = schema_db().await;
+        for (kind, bytes) in [
+            (NodeKind::VirtualMachine, b"vm disk".as_slice()),
+            (NodeKind::Unikernel, b"unikernel".as_slice()),
+        ] {
+            let source = root.path().join(format!("{kind}.src"));
+            fs::write(&source, bytes).unwrap();
+            let request = ImportRequest {
+                model: NodeModel::Generic,
+                kind: Some(kind),
+                version: "1.0".to_owned(),
+                src: source.to_string_lossy().into_owned(),
+                default: false,
+            };
+            let mut config = ModelKind::new(NodeModel::Generic, Some(kind))
+                .unwrap()
+                .node_config();
+            config.version = request.version.clone();
+            import_disk_image(
+                &request,
+                config,
+                DefaultRequest::Keep,
+                &database,
+                &paths,
+                &TestPool(Vec::new()),
+                &quiet_progress(),
+            )
+            .await
+            .unwrap();
+        }
+
+        let folder = |kind: &str| root.path().join("images/generic").join(kind).join("1.0");
+        let files = |kind: &str| {
+            fs::read_dir(folder(kind))
+                .unwrap()
+                .map(|entry| fs::read(entry.unwrap().path()).unwrap())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(files("virtual_machine"), [b"vm disk".to_vec()]);
+        assert_eq!(files("unikernel"), [b"unikernel".to_vec()]);
     }
 
     #[tokio::test]
@@ -1463,7 +1488,7 @@ mod tests {
 
         assert!(import_disk(&database, &paths, &source, "1").await.is_err());
 
-        let version_dir = paths.version_dir(NodeModel::UbuntuLinux, "1");
+        let version_dir = paths.version_dir(NodeModel::UbuntuLinux, ImageKind::VirtualMachine, "1");
         assert_eq!(fs::read_dir(version_dir).unwrap().count(), 0);
     }
 
@@ -1478,7 +1503,7 @@ mod tests {
         assert!(import_disk(&database, &paths, &missing, "1").await.is_err());
 
         assert!(recorded(&database, "1").await.is_none());
-        let version_dir = paths.version_dir(NodeModel::UbuntuLinux, "1");
+        let version_dir = paths.version_dir(NodeModel::UbuntuLinux, ImageKind::VirtualMachine, "1");
         let files = fs::read_dir(version_dir).map_or(0, Iterator::count);
         assert_eq!(files, 0, "the import left a file or a partial file");
     }
@@ -1728,7 +1753,7 @@ mod tests {
             ),
             "{error:#}"
         );
-        let version_dir = paths.version_dir(NodeModel::UbuntuLinux, "1");
+        let version_dir = paths.version_dir(NodeModel::UbuntuLinux, ImageKind::VirtualMachine, "1");
         assert_eq!(fs::read_dir(version_dir).unwrap().count(), 0);
         assert!(recorded(&database, "1").await.is_none());
     }
@@ -1822,37 +1847,105 @@ mod tests {
         assert_eq!(tally.total_imported, 0);
     }
 
+    /// Scan the `generic` folder of `kind` under `paths` into `database`.
+    async fn scan_generic(database: &Database, paths: &ImagePaths, kind: NodeKind) {
+        let model_kind = ModelKind::new(NodeModel::Generic, Some(kind)).unwrap();
+        let mut scan = ModelScan::new(database, model_kind, "node_image")
+            .await
+            .unwrap();
+        let kind_dir = paths.kind_dir(NodeModel::Generic, ImageKind::of(kind).unwrap());
+        scan_version_dirs(
+            database,
+            &mut scan,
+            &kind_dir,
+            false,
+            &mut ScanTally::default(),
+        )
+        .await
+        .unwrap();
+    }
+
+    /// The versions of `generic` `kind` recorded in `database`.
+    async fn generic_versions(database: &Database, kind: NodeKind) -> Vec<String> {
+        let mut versions: Vec<String> = db::list_node_images(database)
+            .await
+            .unwrap()
+            .into_iter()
+            .filter(|image| image.model == NodeModel::Generic && image.kind() == kind)
+            .map(|image| image.version)
+            .collect();
+        versions.sort();
+        versions
+    }
+
     #[tokio::test]
-    async fn image_scan_022_a_models_sandbox_store_folder_is_not_taken_for_a_version() {
+    async fn image_scan_023_each_kind_folder_gives_only_its_own_kinds_disk() {
         let root = tempfile::tempdir().unwrap();
         let paths = test_paths(root.path());
-        for version in ["1", SANDBOX_STORE_DIR] {
-            let disk = disk_path(&paths, version);
+        let place = |folder: &str, file: &str| {
+            let file = paths.images.join("generic").join(folder).join(file);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, b"image").unwrap();
+        };
+        place("virtual_machine/1", VM_DISK_FILENAME);
+        for unikernel_file in [UNIKERNEL_KERNEL_FILENAME, UNIKERNEL_DISK_FILENAME] {
+            place("virtual_machine/2", unikernel_file);
+            place("unikernel/1", unikernel_file);
+        }
+        place("unikernel/3", VM_DISK_FILENAME);
+        place("4", VM_DISK_FILENAME);
+        let database = schema_db().await;
+
+        scan_generic(&database, &paths, NodeKind::VirtualMachine).await;
+        scan_generic(&database, &paths, NodeKind::Unikernel).await;
+
+        assert_eq!(
+            generic_versions(&database, NodeKind::VirtualMachine).await,
+            ["1"]
+        );
+        assert_eq!(
+            generic_versions(&database, NodeKind::Unikernel).await,
+            ["1"]
+        );
+    }
+
+    #[tokio::test]
+    async fn image_scan_024_the_aboot_iso_folder_is_not_taken_for_a_version() {
+        let root = tempfile::tempdir().unwrap();
+        let paths = test_paths(root.path());
+        for version in ["4.35.3F", ABOOT_ISO_VERSION] {
+            let disk = paths
+                .version_dir(NodeModel::AristaEos, ImageKind::VirtualMachine, version)
+                .join("virtioa.qcow2");
             fs::create_dir_all(disk.parent().unwrap()).unwrap();
             fs::write(&disk, b"image").unwrap();
         }
         let database = schema_db().await;
         let mut scan = ModelScan::new(
             &database,
-            ModelKind::default_for(NodeModel::UbuntuLinux),
+            ModelKind::new(NodeModel::AristaEos, Some(NodeKind::VirtualMachine)).unwrap(),
             "node_image",
         )
         .await
         .unwrap();
-        let mut tally = ScanTally::default();
-        let model_dir = paths.images.join(NodeModel::UbuntuLinux.to_string());
+        let kind_dir = paths.kind_dir(NodeModel::AristaEos, ImageKind::VirtualMachine);
 
         scan_version_dirs(
             &database,
             &mut scan,
-            model_dir.to_str().unwrap(),
+            &kind_dir,
             false,
-            &mut tally,
+            &mut ScanTally::default(),
         )
         .await
         .unwrap();
 
-        assert!(recorded(&database, "1").await.is_some());
-        assert!(recorded(&database, SANDBOX_STORE_DIR).await.is_none());
+        let versions: Vec<String> = db::list_node_images(&database)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|image| image.version)
+            .collect();
+        assert_eq!(versions, ["4.35.3F"]);
     }
 }

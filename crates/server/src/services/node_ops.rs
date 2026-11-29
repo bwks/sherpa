@@ -19,12 +19,13 @@ use tracing::instrument;
 
 use crate::konst::{
     KEYCLOAK_HTTPS_PORT, LAB_CERTS_DIR, NODE_CONFIG_DIR_MODE, NODE_CONFIG_FILE_MODE,
-    SHERPA_BLANK_DISK_DIR, TFTP_CONFIG_FILE_MODE, VAULT_API_PORT, ZTP_ISO,
+    TFTP_CONFIG_FILE_MODE, VAULT_API_PORT, ZTP_ISO,
 };
 use crate::services::container_networks::is_node_network;
 use crate::services::error::ServiceError;
 use crate::services::guest_account::{self, GuestAccount, KeyFormat, PasswordForm};
 use crate::services::image_lifecycle::ImageLease;
+use crate::services::image_store::{ImageKind, ImagePaths};
 use crate::services::keycloak::api::keycloak_address;
 use crate::services::keycloak::lab::{KEYCLOAK_DIR, ensure_keycloak_credentials};
 use crate::services::p2p_links::{KernelHost, LinkHost};
@@ -88,7 +89,6 @@ const CISCO_IOSXR_ZTP_CONFIG: &str = "iosxr_config.txt";
 const CISCO_ISE_ZTP_CONFIG: &str = "ise-ztp.conf";
 const CISCO_FTDV_ZTP_CONFIG: &str = "day0-config";
 const CUMULUS_ZTP: &str = "cumulus-ztp";
-const ARISTA_ABOOT_DIR: &str = "aboot_iso";
 /// Where a cEOS node's ZTP config is mounted, read-only. EOS saves by replacing
 /// `ARISTA_CEOS_STARTUP_CONFIG`, which a bind-mounted file cannot be, so the config is copied
 /// there when the container starts.
@@ -1568,10 +1568,7 @@ pub(crate) fn generate_vm_ztp(
     let vm = vm_settings(node_image)?;
     let image_cdrom = vm.cdrom.image.as_ref().map(|src_iso| {
         (
-            format!(
-                "{}/{}/{}/{}",
-                images_dir, node_image.model, ARISTA_ABOOT_DIR, src_iso
-            ),
+            util::path_to_string(&ImagePaths::at(images_dir).aboot_iso(src_iso)),
             format!("{SHERPA_STORAGE_POOL_PATH}/{node_name_with_lab}.iso"),
         )
     });
@@ -1691,13 +1688,16 @@ fn vm_disks(
     let vm = vm_settings(node_image)?;
     let hdd_bus = &vm.boot_disk.bus;
     let cdrom_bus = &vm.cdrom.bus;
-    let filename = VM_DISK_FILENAME;
+    let src_boot_disk = ImagePaths::at(images_dir)
+        .version_dir(
+            node_image.model,
+            ImageKind::VirtualMachine,
+            &node_image.version,
+        )
+        .join(VM_DISK_FILENAME);
     let dst_boot_disk = format!("{SHERPA_STORAGE_POOL_PATH}/{node_name_with_lab}-hdd.qcow2");
     let mut clone_disks = vec![data::CloneDisk {
-        src: format!(
-            "{}/{}/{}/{}",
-            images_dir, node_image.model, node_image.version, filename
-        ),
+        src: util::path_to_string(&src_boot_disk),
         dst: dst_boot_disk.clone(),
         disk_size: node.boot_disk.size,
         method: node.boot_disk.clone_method.unwrap_or_default(),
@@ -3104,7 +3104,9 @@ fn generate_disk_ztp(
                 NODE_CONFIG_FILE_MODE,
             )?;
 
-            let src_disk = format!("{images_dir}/{SHERPA_BLANK_DISK_DIR}/{SHERPA_BLANK_DISK_IOSV}");
+            let src_disk = util::path_to_string(
+                &ImagePaths::at(images_dir).blank_disk(SHERPA_BLANK_DISK_IOSV),
+            );
             let dst_disk = format!("{dir}/{}-cfg.img", node.name);
 
             util::copy_file_with_permissions(&src_disk, &dst_disk, NODE_CONFIG_FILE_MODE)?;
@@ -3209,7 +3211,8 @@ fn ise_config_disk(
         NODE_CONFIG_FILE_MODE,
     )?;
 
-    let src_disk = format!("{images_dir}/{SHERPA_BLANK_DISK_DIR}/{SHERPA_BLANK_DISK_ISE}");
+    let src_disk =
+        util::path_to_string(&ImagePaths::at(images_dir).blank_disk(SHERPA_BLANK_DISK_ISE));
     let dst_disk = format!("{dir}/{node_name_with_lab}-cfg.img");
 
     util::copy_file_with_permissions(&src_disk, &dst_disk, NODE_CONFIG_FILE_MODE)?;
@@ -3277,7 +3280,8 @@ fn mikrotik_config_disk(
         NODE_CONFIG_FILE_MODE,
     )?;
 
-    let src_disk = format!("{images_dir}/{SHERPA_BLANK_DISK_DIR}/{SHERPA_BLANK_DISK_FAT32}");
+    let src_disk =
+        util::path_to_string(&ImagePaths::at(images_dir).blank_disk(SHERPA_BLANK_DISK_FAT32));
     let dst_disk = format!("{dir}/{}-cfg.img", node.name);
 
     util::copy_file_with_permissions(&src_disk, &dst_disk, NODE_CONFIG_FILE_MODE)?;
@@ -3347,7 +3351,9 @@ fn generate_usb_ztp(
                 NODE_CONFIG_FILE_MODE,
             )?;
 
-            let src_usb = format!("{images_dir}/{SHERPA_BLANK_DISK_DIR}/{SHERPA_BLANK_DISK_FAT32}");
+            let src_usb = util::path_to_string(
+                &ImagePaths::at(images_dir).blank_disk(SHERPA_BLANK_DISK_FAT32),
+            );
             let dst_usb = format!("{dir}/cfg.img");
 
             util::copy_file_with_permissions(&src_usb, &dst_usb, NODE_CONFIG_FILE_MODE)?;
@@ -3385,7 +3391,9 @@ fn generate_usb_ztp(
                 NODE_CONFIG_FILE_MODE,
             )?;
 
-            let src_usb = format!("{images_dir}/{SHERPA_BLANK_DISK_DIR}/{SHERPA_BLANK_DISK_JUNOS}");
+            let src_usb = util::path_to_string(
+                &ImagePaths::at(images_dir).blank_disk(SHERPA_BLANK_DISK_JUNOS),
+            );
             let dst_usb = format!("{dir}/cfg.img");
 
             util::copy_file_with_permissions(&src_usb, &dst_usb, NODE_CONFIG_FILE_MODE)?;
@@ -3669,7 +3677,7 @@ fn flatcar_ignition(
 
     // Copy blank disk for container data
     let src_data_disk =
-        format!("{images_dir}/{SHERPA_BLANK_DISK_DIR}/{SHERPA_BLANK_DISK_EXT4_500MB}");
+        util::path_to_string(&ImagePaths::at(images_dir).blank_disk(SHERPA_BLANK_DISK_EXT4_500MB));
     let dst_disk = format!("{dir}/{node_name_with_lab}-{CONTAINER_DISK_NAME}");
 
     util::copy_file_with_permissions(&src_data_disk, &dst_disk, NODE_CONFIG_FILE_MODE)?;
@@ -4357,20 +4365,21 @@ pub fn generate_unikernel_setup(
         data::UnikernelBootMode::DiskBoot => UNIKERNEL_DISK_FILENAME,
         data::UnikernelBootMode::DirectKernel => UNIKERNEL_KERNEL_FILENAME,
     };
+    let src_file = util::path_to_string(
+        &ImagePaths::at(images_dir)
+            .version_dir(node_image.model, ImageKind::Unikernel, version)
+            .join(filename),
+    );
 
     match boot_mode {
         data::UnikernelBootMode::DiskBoot => {
-            let src_disk = format!(
-                "{}/{}/{}/{}",
-                images_dir, node_image.model, version, filename
-            );
             let dst_disk = format!(
                 "{}/{}-{}.qcow2",
                 SHERPA_STORAGE_POOL_PATH, node.name, lab_id
             );
 
             let clone_disk = data::CloneDisk {
-                src: src_disk,
+                src: src_file,
                 dst: dst_disk.clone(),
                 disk_size: node.boot_disk.size,
                 method: data::DiskImageCloneMethod::Copy,
@@ -4395,14 +4404,10 @@ pub fn generate_unikernel_setup(
             })
         }
         data::UnikernelBootMode::DirectKernel => {
-            let src_kernel = format!(
-                "{}/{}/{}/{}",
-                images_dir, node_image.model, version, filename
-            );
             let dst_kernel = format!("{}/{}-{}.elf", SHERPA_STORAGE_POOL_PATH, node.name, lab_id);
 
             let clone_disk = data::CloneDisk {
-                src: src_kernel,
+                src: src_file,
                 dst: dst_kernel.clone(),
                 disk_size: None,
                 method: data::DiskImageCloneMethod::Copy,
@@ -4691,7 +4696,7 @@ pub async fn destroy_container_node(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::konst::TFTP_DIR_MODE;
+    use crate::konst::{SHERPA_BLANK_DISK_DIR, TFTP_DIR_MODE};
     use crate::log_capture::capture_log;
     use crate::services::guest_account::tests::{RSA_4096_KEY, RSA_8192_KEY, test_account};
     use axum::extract::ws::Message;
@@ -7611,5 +7616,43 @@ echo "$*" >> '{}'
                 node.name
             );
         }
+    }
+
+    #[test]
+    fn image_layout_002_a_vm_and_a_unikernel_node_are_cloned_from_their_kinds_folder() {
+        let vm_node = topology::NodeExpanded {
+            name: "vm".to_owned(),
+            model_kind: ModelKind::default_for(data::NodeModel::UbuntuLinux),
+            ..Default::default()
+        };
+        let mut vm_image = ModelKind::default_for(data::NodeModel::UbuntuLinux).node_config();
+        "24.04".clone_into(&mut vm_image.version);
+        let (clone_disks, _) = vm_disks(
+            &vm_node,
+            &vm_image,
+            "/images",
+            "vm-lab",
+            &VmZtpMedia::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            clone_disks[0].src,
+            "/images/ubuntu_linux/virtual_machine/24.04/virtioa.qcow2"
+        );
+
+        let model_kind = ModelKind::default_for(data::NodeModel::NanosUnikernel);
+        let unikernel_node = topology::NodeExpanded {
+            name: "uk".to_owned(),
+            model_kind,
+            version: Some("0.1".to_owned()),
+            ..Default::default()
+        };
+        let unikernel_image = model_kind.node_config();
+        let setup =
+            generate_unikernel_setup(&unikernel_node, &unikernel_image, "lab", "/images").unwrap();
+        assert_eq!(
+            setup.clone_disks[0].src,
+            "/images/nanos_unikernel/unikernel/0.1/disk.qcow2"
+        );
     }
 }

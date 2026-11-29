@@ -4,6 +4,17 @@ What Sherpa does with images themselves: importing and uploading VM and unikerne
 
 An image is a model, a kind (virtual machine, container or unikernel) and a version.
 
+## `image_layout`: each image file has one place, its model's kind folder
+
+**Statement:** a VM or unikernel image is at `IMAGES/<model>/<kind>/<version>/`, the sandbox Docker store of a container version at `IMAGES/<model>/sandbox/<version>/`, the `arista_eos` Aboot ISO at `IMAGES/arista_eos/virtual_machine/aboot_iso/` and the blank disk templates in `IMAGES/blank_disk/`, and nothing makes a `container` folder.
+**Relied on by:** the admin, who places and finds image files; every lab built from an image. **Priority:** P1.
+
+| Case | What it shows | Level |
+|---|---|---|
+| 001 | A VM or unikernel version, a sandbox Docker store, the Aboot ISO and a blank disk template each have the path above, and a container version has no file path | unit |
+| 002 | A VM node's boot disk and a unikernel node's file are cloned from their kind's folder | unit |
+| 003 | `sherpad init` makes a kind folder for each VM and unikernel kind of each model, and none for a container (no test yet) | e2e (fresh VM) |
+
 Each behaviour lists its cases. A case is one test, whose name is its ID: `<behaviour>_<NNN>_<description>`, such as `image_delete_002_a_container_image_a_running_container_runs_is_not_deleted`. The level is the highest that can show the case: e2e through the `sherpa` CLI, integration against real libvirt, Docker, the database or a running sherpad, unit only for logic with too many branches to cover above.
 
 ## `image_import`: an imported disk image is on the server whole, or not at all
@@ -13,7 +24,7 @@ Each behaviour lists its cases. A case is one test, whose name is its ID: `<beha
 
 | Case | What it shows | Level |
 |---|---|---|
-| 001 | An imported disk is in the images directory under its model and version, and recorded | integration |
+| 001 | Retired: an imported disk is in its kind's folder; see 031 | — |
 | 002 | A source file that does not exist is refused, and nothing is recorded | integration |
 | 003 | A source that cannot be read through leaves no file, no partial file and no record | integration |
 | 004 | An import whose record cannot be written removes the file it added | integration |
@@ -24,7 +35,7 @@ Each behaviour lists its cases. A case is one test, whose name is its ID: `<beha
 | 009 | Importing a version whose file on the server has another size replaces it | integration |
 | 010 | Importing a version whose file has another size and has lab disks built on it is refused, and the file is as it was | integration |
 | 011 | Importing a version again keeps the settings an admin changed for it | integration |
-| 012 | A VM and a unikernel of one model imported at the same version each keep their own file in the one version folder (no test yet) | integration |
+| 012 | Retired: a VM and a unikernel of one model at one version each have their kind's folder; see 032 | — |
 | 013 | An import with `--kind container` loads a tar archive into Docker and records the version (no test yet) | integration |
 | 014 | A container archive that cannot be read through is a failed import | integration |
 | 015 | An import request with a field the server does not take, such as an image setting an older client sends, is refused naming its path | unit |
@@ -43,6 +54,9 @@ Each behaviour lists its cases. A case is one test, whose name is its ID: `<beha
 | 028 | The version `sandbox`, the folder of a model's sandbox Docker stores, is refused, saying so | unit |
 | 029 | Importing or pulling a container version again removes its sandbox Docker store folder, and neither the model's version folder nor another version's store (no test yet) | e2e |
 | 030 | Importing or pulling a container version again is refused while a lab disk is built on its sandbox Docker store, carrying the disk, and the store is kept (no test yet) | e2e |
+| 031 | An imported disk is at `IMAGES/<model>/<kind>/<version>/` under its kind's file name, and recorded | integration |
+| 032 | A VM and a unikernel of one model imported at the same version each have their file in their own kind's folder | integration |
+| 033 | The version `aboot_iso`, the folder of the `arista_eos` Aboot ISO, is refused, saying so | unit |
 
 ## `image_download`: a VM image is downloaded whole from a URL
 
@@ -117,7 +131,9 @@ Only an Ubuntu release, downloaded without `--url`, publishes a SHA-256 (its `SH
 | 019 | The CLI lists each image found with its status, and each skipped model with the reason | unit |
 | 020 | A scan that fails to record a version it found exits non-zero with an error that carries each such version, after the table lists every row | unit |
 | 021 | A scan that records, would record or already has every version it found exits 0 | unit |
-| 022 | A model's `sandbox` folder, which holds its Docker stores, is not taken for a version | unit |
+| 022 | Retired: the scan walks the kind folders, so the `sandbox` folder is never a version folder of a disk kind | — |
+| 023 | Each kind folder gives only its own kind's disk: a VM's file in the unikernel folder, a unikernel's in the VM folder, and a version folder directly in the model's folder are not recorded | integration |
+| 024 | The `arista_eos` Aboot ISO folder is not taken for a version | integration |
 
 ## `image_default`: each model and kind with images has one default version
 
@@ -167,6 +183,7 @@ Only an Ubuntu release, downloaded without `--url`, publishes a SHA-256 (its `SH
 | 020 | Retired: sandboxes boot on the base image itself, which has no disk made from it | — |
 | 021 | Deleting a container version removes its sandbox Docker store folder, and the model's `sandbox` folder with its last store, and neither the model's version folder nor another version's store | unit |
 | 022 | A lab disk built on a container version's sandbox Docker store stops its delete, and the refusal carries the disk | unit |
+| 023 | Deleting a model's last version of a kind removes its kind folder too; another version keeps the kind folder, and another kind's file and the model's folder are kept | unit |
 
 ## `image_list`: list and show report the recorded images
 

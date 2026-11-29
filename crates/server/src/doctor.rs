@@ -46,8 +46,9 @@ pub fn doctor(images: bool) -> Result<()> {
 #[instrument(level = "debug", fields(path = %path.display()))]
 fn fix_image_permissions(path: &Path, file_mode: Mode) -> Result<Vec<PathBuf>> {
     let mut links = Vec::new();
+    let blank_disks = path.join(SHERPA_BLANK_DISK_DIR);
     match Dir::open(path, FOLDER_OPEN_FLAGS, Mode::empty()) {
-        Ok(folder) => fix_folder(folder, path, file_mode, &mut links)?,
+        Ok(folder) => fix_folder(folder, path, &blank_disks, file_mode, &mut links)?,
         Err(Errno::ELOOP) => links.push(path.to_path_buf()),
         Err(error) => {
             return Err(error).with_context(|| format!("Failed to open {}", path.display()));
@@ -56,17 +57,19 @@ fn fix_image_permissions(path: &Path, file_mode: Mode) -> Result<Vec<PathBuf>> {
     Ok(links)
 }
 
-/// Set the open `folder` at `path` to `FOLDER_MODE` and its entries to the image modes,
-/// adding each symlink found to `links`.
+/// Set the open `folder` at `path` to `FOLDER_MODE` and its entries to the image modes, the
+/// files of the blank disk folder `blank_disks` to the blank disk mode, adding each symlink found
+/// to `links`.
 fn fix_folder(
     mut folder: Dir,
     path: &Path,
+    blank_disks: &Path,
     file_mode: Mode,
     links: &mut Vec<PathBuf>,
 ) -> Result<()> {
     fchmod(&folder, FOLDER_MODE)
         .with_context(|| format!("Failed to set the mode of {}", path.display()))?;
-    let file_mode = if path.file_name() == Some(OsStr::new(SHERPA_BLANK_DISK_DIR)) {
+    let file_mode = if path == blank_disks {
         BLANK_DISK_FILE_MODE
     } else {
         file_mode
@@ -82,7 +85,7 @@ fn fix_folder(
         }
         let child = path.join(OsStr::from_bytes(name.as_bytes()));
         match Dir::openat(&folder, name.as_c_str(), FOLDER_OPEN_FLAGS, Mode::empty()) {
-            Ok(subfolder) => fix_folder(subfolder, &child, file_mode, links)?,
+            Ok(subfolder) => fix_folder(subfolder, &child, blank_disks, file_mode, links)?,
             Err(Errno::ELOOP) => links.push(child),
             Err(Errno::ENOTDIR) => {
                 match fchmodat(
@@ -123,7 +126,7 @@ mod tests {
     #[test]
     fn server_file_modes_015_doctor_images_sets_folders_775_blank_disks_400_and_other_files_660() {
         let images = TempDir::new().unwrap();
-        let version = images.path().join("alpine_linux/3.22");
+        let version = images.path().join("alpine_linux/virtual_machine/3.22");
         fs::create_dir_all(&version).unwrap();
         let image = version.join("virtioa.qcow2");
         fs::write(&image, "image").unwrap();
@@ -153,7 +156,7 @@ mod tests {
         fs::write(&outside, "secret").unwrap();
         fs::set_permissions(&outside, Permissions::from_mode(0o600)).unwrap();
         let images = root.path().join("images");
-        let version = images.join("alpine_linux/3.22");
+        let version = images.join("alpine_linux/virtual_machine/3.22");
         fs::create_dir_all(&version).unwrap();
         let link = version.join("virtioa.qcow2");
         symlink(&outside, &link).unwrap();
@@ -165,6 +168,23 @@ mod tests {
 
         assert_eq!(links, vec![link]);
         assert_eq!(mode(&outside), 0o600);
+        assert_eq!(mode(&image), 0o660);
+    }
+
+    #[test]
+    fn server_file_modes_021_doctor_images_gives_the_blank_disk_mode_only_in_the_images_folders_blank_disk_folder()
+     {
+        let images = TempDir::new().unwrap();
+        let version = images
+            .path()
+            .join("alpine_linux/virtual_machine")
+            .join(SHERPA_BLANK_DISK_DIR);
+        fs::create_dir_all(&version).unwrap();
+        let image = version.join("virtioa.qcow2");
+        fs::write(&image, "image").unwrap();
+
+        fix_image_permissions(images.path(), FILE_MODE).unwrap();
+
         assert_eq!(mode(&image), 0o660);
     }
 }

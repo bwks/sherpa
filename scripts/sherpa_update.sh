@@ -9,6 +9,9 @@
 # replaces the binaries, and restarts the service. Does NOT re-run full
 # installation (packages, users, etc.).
 #
+# A server with a lab, running or down, is refused before anything changes:
+# the lab's disks are built on the images, which a release may move.
+#
 # Servers older than 0.5.0 kept their data in a SurrealDB container. This
 # script cannot move that data, so it refuses such a server before anything
 # changes, and tells the user to update to 0.5.12 first with that release's
@@ -34,6 +37,8 @@ SHERPA_IMAGES_DIR="${SHERPA_BASE_DIR}/images"
 # The blank disk templates sherpad copies for node ZTP disks, see ensure_blank_disks.
 SHERPA_BLANK_DISK_DIR="${SHERPA_IMAGES_DIR}/blank_disk"
 SHERPA_DB_FILE="${SHERPA_BASE_DIR}/db/sherpa.sqlite"
+# Each lab's folder, which sherpad makes when the lab is built and removes when it is destroyed.
+SHERPA_LABS_DIR="${SHERPA_BASE_DIR}/labs"
 # The database key; a database restored without the key it was sealed with opens nothing.
 SHERPA_DB_KEY_FILE="${SHERPA_BASE_DIR}/.secret/db.key"
 # Where the update keeps the copy of the database and its key it takes before the new release
@@ -117,7 +122,8 @@ If the new release does not start, it puts the database, the key and the
 binaries back and starts the release that was installed. It does NOT
 reinstall system packages, users or Docker. A server older than 0.5.0 is
 refused: update it to ${LAST_MIGRATING_VERSION} first with that release's update
-script, which moves its data into the embedded database.
+script, which moves its data into the embedded database. A server with a lab,
+running or down, is refused before anything changes: destroy every lab first.
 
 Options:
   --version VERSION     Install a specific version (e.g. v0.3.18)
@@ -554,6 +560,38 @@ check_legacy_database() {
     fi
 
     print_success "No SurrealDB database from an older release"
+}
+
+# Print the ID of each lab sherpad has a folder for in SHERPA_LABS_DIR.
+lab_ids() {
+    local dir name
+    [ -d "${SHERPA_LABS_DIR}" ] || return 0
+    for dir in "${SHERPA_LABS_DIR}"/*/; do
+        [ -d "${dir}" ] || continue
+        name="$(basename "${dir}")"
+        if [[ "${name}" =~ ^[A-Za-z0-9-]{8}$ ]]; then
+            echo "${name}"
+        fi
+    done
+}
+
+# Refuse, before anything changes, to update a server with a lab, running or down: its disks
+# are built on the images, which a release may move.
+check_no_labs() {
+    local -a ids
+    local lab_id
+    print_info "Checking that the server has no labs..."
+    mapfile -t ids < <(lab_ids)
+    if [ "${#ids[@]}" -gt 0 ]; then
+        print_error "The server has labs, running or down. Nothing was changed."
+        for lab_id in "${ids[@]}"; do
+            echo "  Lab ${lab_id}" >&2
+        done
+        echo "Destroy each lab with \`sherpa destroy\` in its lab folder, or as an admin with" >&2
+        echo "\`sherpa server clean <lab ID>\`, then run this script again." >&2
+        exit 1
+    fi
+    print_success "No labs"
 }
 
 ################################################################################
@@ -1010,6 +1048,7 @@ main() {
     check_curl_installed
     check_sherpa_installed
     check_legacy_database
+    check_no_labs
 
     # Determine target version
     if [ -n "$SHERPA_VERSION" ]; then

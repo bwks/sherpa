@@ -22,7 +22,7 @@ flowchart LR
   subgraph host[Sherpa server]
     S[sherpad] -->|libvirt: domain, overlays, config drive| L[libvirtd]
     D[(server Docker: node image)] -->|docker save, once per version| ST[(IMAGES/MODEL/sandbox/VERSION/virtiob.qcow2, the version's Docker store)]
-    B[(IMAGES/flatcar_sandbox/VERSION/virtioa.qcow2, the imported base)] --> O[(NODE-LAB-hdd.qcow2 overlay)]
+    B[(IMAGES/flatcar_sandbox/virtual_machine/VERSION/virtioa.qcow2, the imported base)] --> O[(NODE-LAB-hdd.qcow2 overlay)]
     ST --> OD[(NODE-LAB-docker.qcow2 overlay)]
     T1[tap tpaN-LAB] <-->|eBPF redirect, netem| T2[tap of the peer node]
     M[brm-LAB bridge, lab management network]
@@ -50,7 +50,7 @@ flowchart LR
 - The base image is a node model of its own, `flatcar_sandbox`: Flatcar stable's OpenStack
   image, whose Ignition reads its config from a config drive. The user imports it as any VM
   image, with `sherpa server image import --model flatcar_sandbox`, and sandboxes and Docker
-  store VMs boot overlays of the default version, `IMAGES/flatcar_sandbox/VERSION/virtioa.qcow2`.
+  store VMs boot overlays of the default version, `IMAGES/flatcar_sandbox/virtual_machine/VERSION/virtioa.qcow2`.
   sherpad never changes the image.
 - `flatcar_sandbox` is no node model: a manifest node of it is refused
   (`TopologyError::SandboxBaseModel`), pointing to `flatcar_linux` for a Flatcar VM.
@@ -293,7 +293,7 @@ sequenceDiagram
   `sandbox/VERSION/` folder, and `sandbox/` with the model's last store
   (`image_lifecycle::remove_sandbox_store`, `image_delete_021`); a lab disk on the store, running
   or stopped, refuses both (`ensure_store_has_no_overlays`, `ImageHasOverlay`,
-  `image_delete_022`). Neither touches `IMAGES/MODEL/VERSION/` or another version's store.
+  `image_delete_022`). Neither touches another kind folder of the model or another version's store.
 
 ## Per node
 

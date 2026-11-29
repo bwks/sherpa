@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Upgrade notes
+
+- **Destroy every lab before updating.** `sherpa_update.sh` refuses a server with a lab, running or down, before it downloads anything or stops sherpad, and names each lab. Destroy each with `sherpa destroy` in its lab folder, or as an admin with `sherpa server clean <lab ID>`, then run the update again. This holds for every update from now on.
+- **Images move into a folder per kind.** At its first start, sherpad moves each image from `/opt/sherpa/images/<model>/<version>/` to `/opt/sherpa/images/<model>/<kind>/<version>/`, where the kind is `virtual_machine` or `unikernel`, and the Aboot ISO to `/opt/sherpa/images/arista_eos/virtual_machine/aboot_iso/`. `blank_disk` and the `sandbox` folders stay where they are. A version folder with no image record is left where it is and named in the log: move it into its kind folder yourself and run `sherpa server image scan`. Images you copy onto the server by hand go into the kind folder too.
+
 ## [0.9.5] - 2026-11-28
 
 ### Upgrade notes

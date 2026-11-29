@@ -31,7 +31,7 @@ use crate::konst::{
     CONSOLE_GROUP, CONSOLE_LAB_DIR_MODE, IMAGE_FILE_MODE, IMAGE_FOLDER_MODE,
     SANDBOX_STORE_FILENAME, SHERPA_SANDBOX_RUN_DIR,
 };
-use crate::services::image_store::ImagePaths;
+use crate::services::image_store::{ImageKind, ImagePaths};
 
 /// The size of a Docker store: the image, and what each node of it writes.
 const STORE_DISK_GB: u16 = 32;
@@ -87,7 +87,7 @@ impl Store {
     /// The store's file in the images folder of `paths`.
     pub(crate) fn path(&self, paths: &ImagePaths) -> PathBuf {
         paths
-            .sandbox_store_dir(self.model, &self.version)
+            .version_dir(self.model, ImageKind::Sandbox, &self.version)
             .join(SANDBOX_STORE_FILENAME)
     }
 
@@ -476,9 +476,7 @@ mod tests {
     #[test]
     fn sandbox_105_a_store_is_the_versions_disk_in_the_models_sandbox_folder_of_the_images_folder()
     {
-        let paths = ImagePaths {
-            images: PathBuf::from("/opt/sherpa/images"),
-        };
+        let paths = ImagePaths::at("/opt/sherpa/images");
         let store = Store::of(NodeModel::AristaEos, "4.35.0F");
         assert_eq!(
             store.path(&paths),

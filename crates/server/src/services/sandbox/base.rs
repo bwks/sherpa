@@ -1,7 +1,7 @@
 //! The base image sandboxes boot: the default `flatcar_sandbox` image, Flatcar's `OpenStack` image
 //! as the user imported it.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use anyhow::{Context, Result};
 use tokio::fs;
@@ -13,7 +13,7 @@ use shared::konst::VM_DISK_FILENAME;
 
 use crate::services::error::{SandboxRefusal, ServiceError};
 use crate::services::image_lifecycle::{ImageLease, lease_image};
-use crate::services::image_store::ImagePaths;
+use crate::services::image_store::{ImageKind, ImagePaths};
 
 /// The disk of the base image sandboxes boot, with a lease that keeps it from being replaced or
 /// deleted while disks are made on it.
@@ -72,11 +72,13 @@ pub(crate) async fn sandbox_base(
 
 /// The disk of version `version` of the `flatcar_sandbox` image in images folder `images_dir`.
 fn base_disk(images_dir: &str, version: &str) -> PathBuf {
-    ImagePaths {
-        images: Path::new(images_dir).to_owned(),
-    }
-    .version_dir(NodeModel::FlatcarSandbox, version)
-    .join(VM_DISK_FILENAME)
+    ImagePaths::at(images_dir)
+        .version_dir(
+            NodeModel::FlatcarSandbox,
+            ImageKind::VirtualMachine,
+            version,
+        )
+        .join(VM_DISK_FILENAME)
 }
 
 #[cfg(test)]
@@ -136,7 +138,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             base.disk,
-            format!("{images}/flatcar_sandbox/4757.2.4/{VM_DISK_FILENAME}")
+            format!("{images}/flatcar_sandbox/virtual_machine/4757.2.4/{VM_DISK_FILENAME}")
         );
     }
 }

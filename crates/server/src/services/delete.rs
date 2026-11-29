@@ -6,7 +6,7 @@ use crate::services::image_lifecycle::{
     ensure_image_has_no_overlays, ensure_store_has_no_overlays, image_model_kind, lock_image,
     remove_sandbox_store,
 };
-use crate::services::image_store::ImagePaths;
+use crate::services::image_store::{ImageKind, ImagePaths, remove_empty_folder};
 use shared::data::{DeleteImageRequest, DeleteImageResponse, NodeKind};
 use shared::util::image_filename;
 use std::fs;
@@ -19,8 +19,8 @@ use crate::services::error::{ServiceCategory, ServiceError};
 use crate::validate::validate_image_version;
 
 /// Delete an imported image: its record, then its file, or for a container its Docker image.
-/// A VM and a unikernel of one model can share a version folder, so only the image's own file
-/// is deleted, and the folder only once it is empty.
+/// Only the image's own file is deleted, then its version folder and its kind folder each once
+/// it is empty, so another kind's files and another version's are never touched.
 ///
 /// A VM or unikernel image is refused while a disk of the storage pool, running or stopped, is
 /// built on it; a container image while a running container runs it or a disk is built on its
@@ -55,12 +55,13 @@ pub async fn delete_image(
     };
 
     let paths = ImagePaths::installed();
-    let version_dir = paths.version_dir(request.model, &request.version);
+    // A container version's folder is its sandbox Docker store.
+    let folder_kind = ImageKind::of(kind).unwrap_or(ImageKind::Sandbox);
+    let version_dir = paths.version_dir(request.model, folder_kind, &request.version);
     let image_file =
         image_filename(&node_image.settings).map(|filename| version_dir.join(filename));
-    let store_dir = (kind == NodeKind::Container)
-        .then(|| paths.sandbox_store_dir(request.model, &request.version));
-    match &store_dir {
+    let store_dir = (kind == NodeKind::Container).then_some(&version_dir);
+    match store_dir {
         Some(store_dir) => ensure_store_has_no_overlays(state.qemu.as_ref(), store_dir),
         None => ensure_image_has_no_overlays(state.qemu.as_ref(), &version_dir),
     }
@@ -102,7 +103,7 @@ pub async fn delete_image(
     if let Some(promoted) = &promoted {
         tracing::info!(model = %request.model, version = %promoted.version, "Made the newest remaining version the default");
     }
-    if let Some(store_dir) = &store_dir
+    if let Some(store_dir) = store_dir
         && let Err(error) = remove_sandbox_store(store_dir)
     {
         tracing::error!(error = %format!("{error:#}"), "Failed to remove the sandbox Docker store");
@@ -149,9 +150,9 @@ async fn delete_files_after_database<T>(
     Ok((deleted, remove_image_file(image_file)))
 }
 
-/// Remove an image's file, then its version folder if that leaves it empty: another kind's file
-/// at the same version keeps the folder. A file already gone counts as removed. Returns whether
-/// the file is gone; a failure is logged, the row being deleted already.
+/// Remove an image's file, then its version folder if that leaves it empty, then its kind folder
+/// if that leaves it empty. A file already gone counts as removed. Returns whether the file is
+/// gone; a failure is logged, the row being deleted already.
 fn remove_image_file(image_file: &Path) -> bool {
     match fs::remove_file(image_file) {
         Ok(()) => tracing::debug!(path = %image_file.display(), "Image file deleted"),
@@ -161,19 +162,8 @@ fn remove_image_file(image_file: &Path) -> bool {
             return false;
         }
     }
-    let Some(version_dir) = image_file.parent() else {
-        return true;
-    };
-    match fs::remove_dir(version_dir) {
-        Ok(()) => tracing::debug!(path = %version_dir.display(), "Empty version folder removed"),
-        Err(error)
-            if matches!(
-                error.kind(),
-                ErrorKind::NotFound | ErrorKind::DirectoryNotEmpty
-            ) => {}
-        Err(error) => {
-            tracing::warn!(path = %version_dir.display(), %error, "Failed to remove the version folder");
-        }
+    for folder in image_file.ancestors().skip(1).take(2) {
+        remove_empty_folder(folder);
     }
     true
 }
@@ -187,20 +177,25 @@ mod tests {
     use std::path::PathBuf;
     use tempfile::tempdir;
 
-    /// A `generic` VM and a `generic` unikernel imported at one version share its folder.
-    fn shared_version(root: &Path) -> PathBuf {
-        let version = root.join("generic").join("1.0");
-        fs::create_dir_all(&version).unwrap();
-        fs::write(version.join(VM_DISK_FILENAME), "vm").unwrap();
-        fs::write(version.join(UNIKERNEL_KERNEL_FILENAME), "unikernel").unwrap();
-        version
+    /// A `generic` VM and a `generic` unikernel imported at one version, each in its kind's
+    /// folder: the VM's file and the unikernel's.
+    fn both_kinds(root: &Path) -> (PathBuf, PathBuf) {
+        let vm = root.join("generic/virtual_machine/1.0");
+        let unikernel = root.join("generic/unikernel/1.0");
+        fs::create_dir_all(&vm).unwrap();
+        fs::create_dir_all(&unikernel).unwrap();
+        fs::write(vm.join(VM_DISK_FILENAME), "vm").unwrap();
+        fs::write(unikernel.join(UNIKERNEL_KERNEL_FILENAME), "unikernel").unwrap();
+        (
+            vm.join(VM_DISK_FILENAME),
+            unikernel.join(UNIKERNEL_KERNEL_FILENAME),
+        )
     }
 
     #[tokio::test]
     async fn image_delete_013_a_delete_whose_record_cannot_be_removed_keeps_the_images_file() {
         let root = tempdir().unwrap();
-        let version = shared_version(root.path());
-        let image = version.join(VM_DISK_FILENAME);
+        let (image, _) = both_kinds(root.path());
         let result = delete_files_after_database::<()>(
             async { anyhow::bail!("referenced image") },
             Some(&image),
@@ -235,10 +230,10 @@ mod tests {
                     .id
                     .unwrap();
             let root = tempdir().unwrap();
-            let version = shared_version(root.path());
+            let (vm, unikernel) = both_kinds(root.path());
             let file = |kind| match kind {
-                NodeKind::Unikernel => version.join(UNIKERNEL_KERNEL_FILENAME),
-                _ => version.join(VM_DISK_FILENAME),
+                NodeKind::Unikernel => unikernel.clone(),
+                _ => vm.clone(),
             };
 
             let (_, image_deleted) =
@@ -266,16 +261,45 @@ mod tests {
     async fn image_delete_004_deleting_an_image_removes_its_file_and_the_version_folder_with_the_last_file()
      {
         let root = tempdir().unwrap();
-        let version = shared_version(root.path());
-        for file in [VM_DISK_FILENAME, UNIKERNEL_KERNEL_FILENAME] {
-            assert!(version.exists(), "{file}");
-            let ((), image_deleted) =
-                delete_files_after_database(async { Ok(()) }, Some(&version.join(file)))
-                    .await
-                    .unwrap();
-            assert!(image_deleted, "{file}");
-        }
+        let version = root.path().join("ubuntu_linux/virtual_machine/24.04");
+        fs::create_dir_all(&version).unwrap();
+        fs::write(version.join(VM_DISK_FILENAME), "vm").unwrap();
+
+        let ((), image_deleted) =
+            delete_files_after_database(async { Ok(()) }, Some(&version.join(VM_DISK_FILENAME)))
+                .await
+                .unwrap();
+
+        assert!(image_deleted);
         assert!(!version.exists());
+        assert!(root.path().join("ubuntu_linux").is_dir());
+    }
+
+    #[tokio::test]
+    async fn image_delete_023_the_kind_folder_goes_with_its_last_version_and_no_other_kinds_file_is_touched()
+     {
+        let root = tempdir().unwrap();
+        let (vm, unikernel) = both_kinds(root.path());
+        let newer = root.path().join("generic/virtual_machine/2.0");
+        fs::create_dir_all(&newer).unwrap();
+        fs::write(newer.join(VM_DISK_FILENAME), "vm 2").unwrap();
+        let vm_kind = root.path().join("generic/virtual_machine");
+
+        delete_files_after_database(async { Ok(()) }, Some(&vm))
+            .await
+            .unwrap();
+        assert!(!vm.exists());
+        assert!(
+            vm_kind.is_dir(),
+            "the kind folder went with another version in it"
+        );
+        assert_eq!(fs::read_to_string(&unikernel).unwrap(), "unikernel");
+
+        delete_files_after_database(async { Ok(()) }, Some(&newer.join(VM_DISK_FILENAME)))
+            .await
+            .unwrap();
+        assert!(!vm_kind.exists());
+        assert_eq!(fs::read_to_string(&unikernel).unwrap(), "unikernel");
         assert!(root.path().join("generic").is_dir());
     }
 
@@ -283,7 +307,7 @@ mod tests {
     async fn image_delete_014_an_image_whose_file_is_already_gone_is_deleted_with_its_empty_folder()
     {
         let root = tempdir().unwrap();
-        let version = root.path().join("generic").join("1.0");
+        let version = root.path().join("generic/virtual_machine/1.0");
         fs::create_dir_all(&version).unwrap();
         let ((), image_deleted) =
             delete_files_after_database(async { Ok(()) }, Some(&version.join(VM_DISK_FILENAME)))

@@ -18,14 +18,46 @@ use std::io::{self, BufReader, BufWriter};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
-use shared::data::NodeModel;
+use shared::data::{NodeKind, NodeModel};
 use shared::konst::SHERPA_IMAGES_PATH;
 use tracing::instrument;
 
-use crate::konst::SANDBOX_STORE_DIR;
+use crate::konst::{ABOOT_ISO_VERSION, SANDBOX_STORE_DIR, SHERPA_BLANK_DISK_DIR};
 
 /// Suffix of the file an image is written to before it is renamed into place.
 const PARTIAL_SUFFIX: &str = ".partial";
+
+/// A kind folder in a model's images folder, `IMAGES/<model>/<kind>/`, where a container's
+/// sandbox Docker stores have [`ImageKind::Sandbox`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ImageKind {
+    VirtualMachine,
+    Unikernel,
+    Sandbox,
+}
+
+impl ImageKind {
+    /// Every kind folder.
+    pub(crate) const ALL: [ImageKind; 3] = [Self::VirtualMachine, Self::Unikernel, Self::Sandbox];
+
+    /// The kind folder of the disk images of node kind `kind`; `None` for a container.
+    pub(crate) fn of(kind: NodeKind) -> Option<Self> {
+        match kind {
+            NodeKind::VirtualMachine => Some(Self::VirtualMachine),
+            NodeKind::Unikernel => Some(Self::Unikernel),
+            NodeKind::Container => None,
+        }
+    }
+
+    /// The name of the kind folder.
+    pub(crate) fn folder(self) -> &'static str {
+        match self {
+            Self::VirtualMachine => "virtual_machine",
+            Self::Unikernel => "unikernel",
+            Self::Sandbox => SANDBOX_STORE_DIR,
+        }
+    }
+}
 
 /// Where images live. The lab disks built on them are found through libvirt
 /// ([`BackedVolumes`](crate::services::image_lifecycle::BackedVolumes)).
@@ -42,17 +74,73 @@ impl ImagePaths {
         }
     }
 
-    /// The directory of one image version.
-    pub(crate) fn version_dir(&self, model: NodeModel, version: &str) -> PathBuf {
-        self.images.join(model.to_string()).join(version)
+    /// The paths of the images folder `images`.
+    pub(crate) fn at(images: impl Into<PathBuf>) -> Self {
+        Self {
+            images: images.into(),
+        }
     }
 
-    /// The directory of the sandbox Docker store of one container image version.
-    pub(crate) fn sandbox_store_dir(&self, model: NodeModel, version: &str) -> PathBuf {
-        self.images
-            .join(model.to_string())
-            .join(SANDBOX_STORE_DIR)
-            .join(version)
+    /// The folder of one kind of a model's images: `IMAGES/<model>/<kind>`.
+    pub(crate) fn kind_dir(&self, model: NodeModel, kind: ImageKind) -> PathBuf {
+        self.images.join(model.to_string()).join(kind.folder())
+    }
+
+    /// The folder of one image version: `IMAGES/<model>/<kind>/<version>`.
+    pub(crate) fn version_dir(&self, model: NodeModel, kind: ImageKind, version: &str) -> PathBuf {
+        self.kind_dir(model, kind).join(version)
+    }
+
+    /// The folder of one image version of node kind `kind`, failing for a container, whose image
+    /// is in Docker.
+    pub(crate) fn disk_version_dir(
+        &self,
+        model: NodeModel,
+        kind: NodeKind,
+        version: &str,
+    ) -> Result<PathBuf> {
+        let kind = ImageKind::of(kind)
+            .with_context(|| format!("A {model} {kind} image is in Docker, not a file"))?;
+        Ok(self.version_dir(model, kind, version))
+    }
+
+    /// The Aboot ISO that `arista_eos` VMs boot from.
+    pub(crate) fn aboot_iso(&self, file: &str) -> PathBuf {
+        self.version_dir(
+            NodeModel::AristaEos,
+            ImageKind::VirtualMachine,
+            ABOOT_ISO_VERSION,
+        )
+        .join(file)
+    }
+
+    /// A blank disk template.
+    pub(crate) fn blank_disk(&self, file: &str) -> PathBuf {
+        self.images.join(SHERPA_BLANK_DISK_DIR).join(file)
+    }
+}
+
+/// Remove the folder `dir` when it is empty, logging any failure but its not being empty or
+/// gone, and return whether it was removed.
+#[instrument(level = "debug")]
+pub(crate) fn remove_empty_folder(dir: &Path) -> bool {
+    match fs::remove_dir(dir) {
+        Ok(()) => {
+            tracing::debug!(path = %dir.display(), "Empty image folder removed");
+            true
+        }
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::DirectoryNotEmpty
+            ) =>
+        {
+            false
+        }
+        Err(error) => {
+            tracing::warn!(path = %dir.display(), %error, "Failed to remove an empty image folder");
+            false
+        }
     }
 }
 
@@ -214,6 +302,41 @@ mod tests {
             .collect();
         names.sort();
         names
+    }
+
+    #[test]
+    fn image_layout_001_each_image_file_is_in_its_models_kind_folder() {
+        let paths = ImagePaths::at("/images");
+        let cases = [
+            (
+                paths.version_dir(NodeModel::AristaEos, ImageKind::VirtualMachine, "4.35.3F"),
+                "/images/arista_eos/virtual_machine/4.35.3F",
+            ),
+            (
+                paths.version_dir(NodeModel::Generic, ImageKind::Unikernel, "1.0"),
+                "/images/generic/unikernel/1.0",
+            ),
+            (
+                paths.version_dir(NodeModel::AristaEos, ImageKind::Sandbox, "4.35.0F"),
+                "/images/arista_eos/sandbox/4.35.0F",
+            ),
+            (
+                paths.aboot_iso("aboot.iso"),
+                "/images/arista_eos/virtual_machine/aboot_iso/aboot.iso",
+            ),
+            (
+                paths.blank_disk("fat32.img"),
+                "/images/blank_disk/fat32.img",
+            ),
+        ];
+        for (path, expected) in cases {
+            assert_eq!(path, Path::new(expected));
+        }
+        assert!(
+            paths
+                .disk_version_dir(NodeModel::AristaEos, NodeKind::Container, "4.35.0F")
+                .is_err()
+        );
     }
 
     #[test]
