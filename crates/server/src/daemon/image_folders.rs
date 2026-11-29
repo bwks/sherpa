@@ -38,10 +38,6 @@ impl FolderMove {
 
 /// Move each version folder directly in a model folder into the kind folder its `node_image`
 /// rows name, leaving and logging what has no row, is unknown or would replace something.
-///
-/// # Errors
-///
-/// Fails when the image rows cannot be read or the images folder cannot be listed.
 #[instrument(skip(db, paths), fields(images = %paths.images.display()))]
 pub(crate) async fn move_image_folders(db: &Database, paths: &ImagePaths) -> Result<FolderMove> {
     let mut recorded = RecordedKinds::new();

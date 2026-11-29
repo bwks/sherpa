@@ -290,7 +290,7 @@ pub async fn run_server(foreground: bool) -> Result<()> {
         );
     }
 
-    // Before anything reads an image, so every image is in its kind folder.
+    // Before anything takes requests or scans, which find images only in their kind folders.
     if let Err(error) = image_folders::move_image_folders(&state.db, &ImagePaths::installed()).await
     {
         tracing::error!(

@@ -18,9 +18,8 @@ use crate::daemon::state::AppState;
 use crate::services::error::{ServiceCategory, ServiceError};
 use crate::validate::validate_image_version;
 
-/// Delete an imported image: its record, then its file, or for a container its Docker image.
-/// Only the image's own file is deleted, then its version folder and its kind folder each once
-/// it is empty, so another kind's files and another version's are never touched.
+/// Delete an imported image: its record, then its own file and the version and kind folders that
+/// leaves empty, or for a container its Docker image.
 ///
 /// A VM or unikernel image is refused while a disk of the storage pool, running or stopped, is
 /// built on it; a container image while a running container runs it or a disk is built on its
@@ -55,7 +54,6 @@ pub async fn delete_image(
     };
 
     let paths = ImagePaths::installed();
-    // A container version's folder is its sandbox Docker store.
     let folder_kind = ImageKind::of(kind).unwrap_or(ImageKind::Sandbox);
     let version_dir = paths.version_dir(request.model, folder_kind, &request.version);
     let image_file =
@@ -150,9 +148,8 @@ async fn delete_files_after_database<T>(
     Ok((deleted, remove_image_file(image_file)))
 }
 
-/// Remove an image's file, then its version folder if that leaves it empty, then its kind folder
-/// if that leaves it empty. A file already gone counts as removed. Returns whether the file is
-/// gone; a failure is logged, the row being deleted already.
+/// Remove an image's file and the version and kind folders that leaves empty, returning whether
+/// the file is gone.
 fn remove_image_file(image_file: &Path) -> bool {
     match fs::remove_file(image_file) {
         Ok(()) => tracing::debug!(path = %image_file.display(), "Image file deleted"),
