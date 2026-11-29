@@ -389,16 +389,16 @@ Retired: sherpad does not move image folders. Cases 001 to 009 are retired, and 
 | 009 | After an update of a server with images from an earlier release, the images are in their kind folders and labs come up from them (no test yet) | e2e (fresh VM) |
 | 010 | Each kind folder and version folder the move makes is `775` as soon as it is made, under a umask of `0077` | integration |
 
-## `upgraded_labs`: a lab an older release built keeps working, and sherpad says what needs the user
+## `upgraded_labs`: a lab an older release built keeps working
 
-**Statement:** a lab built by an older release is listed, changed and destroyed by this one, the secrets saved for it still serve it, and sherpad warns of nodes that still have a login this release gives no node.
+**Statement:** a lab built by an older release is listed, changed and destroyed by this one, and the secrets saved for it still serve it.
 **Relied on by:** the user after an update, the admin. **Priority:** P1.
 
 | Case | What it shows | Level |
 |---|---|---|
-| 001 | A Keycloak node whose saved credentials have no administrator of its own gets one at its next start, with a new password, and the saved file no longer holds the user `sherpa` or its password | unit |
+| 001 | Retired: no lab survives an update (`update_script_031`), so no Keycloak node has credentials saved without an administrator | — |
 | 002 | A lab CA saved with its subject in another order still issues node certificates that chain to it | unit |
-| 003 | At start sherpad warns once, with the count, when nodes still log in as `sherpa`, and says to redeploy them; with none it says nothing (no test of the warning yet: the test there shows the count of none) | integration |
+| 003 | Retired: no lab survives an update (`update_script_031`), so no node logs in as `sherpa` | — |
 | 004 | Retired: the update script refuses a server with a lab; see `update_script_031` | — |
 
 ## `lab_folder_upgrade`: the CLI moves an older client's lab files into `.sherpa` before it uses the folder
