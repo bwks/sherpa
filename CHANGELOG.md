@@ -2,12 +2,30 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [0.9.6] - 2026-11-29
 
 ### Upgrade notes
 
 - **Destroy every lab before updating.** `sherpa_update.sh` refuses a server with a lab, running or down, before it downloads anything or stops sherpad, and names each lab. Destroy each with `sherpa destroy` in its lab folder, or as an admin with `sherpa server clean <lab ID>`, then run the update again. This holds for every update from now on.
 - **Images move into a folder per kind.** At its first start, sherpad moves each image from `/opt/sherpa/images/<model>/<version>/` to `/opt/sherpa/images/<model>/<kind>/<version>/`, where the kind is `virtual_machine` or `unikernel`, and the Aboot ISO to `/opt/sherpa/images/arista_eos/virtual_machine/aboot_iso/`. `blank_disk` and the `sandbox` folders stay where they are. A version folder with no image record is left where it is and named in the log: move it into its kind folder yourself and run `sherpa server image scan`. Images you copy onto the server by hand go into the kind folder too. The move sets each folder it moves to `775` and each image file in it to `660`, and import and download write image files `660`, the modes `sherpad doctor --images` sets.
+
+### Bug Fixes
+
+- The move and import give image folders 775 and files 660 (#994) by @bwks ([e991b6e](https://github.com/bwks/sherpa/commit/e991b6e1117ec27610ee1d07ca50157ee6604840))
+- Make every image folder 775, whatever the umask (#994) by @bwks ([c74a5ef](https://github.com/bwks/sherpa/commit/c74a5ef73d1dd46d475f1216e7377aeab815edd2))
+
+### Documentation
+
+- One-sentence doc comments on the kind folder code (#994) by @bwks ([9d919dc](https://github.com/bwks/sherpa/commit/9d919dcf7e8e53d28d26d085c4ccabbea4d70ccb))
+
+### Features
+
+- A folder per node kind, IMAGES/<model>/<kind>/<version>/ (#994) by @bwks ([a932751](https://github.com/bwks/sherpa/commit/a9327519ae36a44ba0384c6bf73cbd3ba645e9d0))
+
+### Testing
+
+- Check folder modes in process, drop the umask child helper (#994) by @bwks ([30758df](https://github.com/bwks/sherpa/commit/30758df03826532ee72fbcba2b412856db138ddf))
+- Retire upgraded_labs_001 and 003, no lab survives an update (#994) by @bwks ([e88acac](https://github.com/bwks/sherpa/commit/e88acac178271e1a39efa21b2dfab8e2738a5841))
 
 ## [0.9.5] - 2026-11-28
 
