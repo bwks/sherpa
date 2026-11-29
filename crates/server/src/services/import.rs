@@ -1189,7 +1189,12 @@ mod tests {
     use tokio::sync::mpsc;
 
     use crate::api::errors::ApiError;
-    use crate::konst::IMAGE_FOLDER_MODE;
+    use crate::konst::{IMAGE_FILE_MODE, IMAGE_FOLDER_MODE};
+
+    /// The permission bits of `path`.
+    fn mode(path: &Path) -> u32 {
+        fs::metadata(path).unwrap().permissions().mode() & 0o7777
+    }
 
     fn quiet_progress() -> ProgressSender {
         let (tx, _rx) = mpsc::unbounded_channel();
@@ -1494,13 +1499,23 @@ mod tests {
             "ubuntu_linux/virtual_machine",
             "ubuntu_linux/virtual_machine/1",
         ] {
-            let mode = fs::metadata(paths.images.join(folder))
-                .unwrap()
-                .permissions()
-                .mode()
-                & 0o7777;
+            let mode = mode(&paths.images.join(folder));
             assert_eq!(mode, IMAGE_FOLDER_MODE, "{folder}: {mode:o}");
         }
+    }
+
+    #[tokio::test]
+    async fn image_import_035_an_imported_file_is_660() {
+        let root = tempfile::tempdir().unwrap();
+        let paths = test_paths(root.path());
+        let source = root.path().join("source.qcow2");
+        fs::write(&source, b"whole image").unwrap();
+        fs::set_permissions(&source, fs::Permissions::from_mode(0o644)).unwrap();
+        let database = schema_db().await;
+
+        import_disk(&database, &paths, &source, "1").await.unwrap();
+
+        assert_eq!(mode(&disk_path(&paths, "1")), IMAGE_FILE_MODE);
     }
 
     #[tokio::test]
@@ -1713,6 +1728,18 @@ mod tests {
 
         assert_eq!(fs::read(&disk).unwrap(), b"old image");
         assert!(recorded(&database, "1").await.is_some());
+    }
+
+    #[tokio::test]
+    async fn image_download_018_a_downloaded_file_is_660() {
+        let root = tempfile::tempdir().unwrap();
+        let paths = test_paths(root.path());
+        let url = serve_image(b"whole image", true).await;
+        let database = schema_db().await;
+
+        download_disk(&database, &paths, url, None).await.unwrap();
+
+        assert_eq!(mode(&disk_path(&paths, "1")), IMAGE_FILE_MODE);
     }
 
     #[tokio::test]

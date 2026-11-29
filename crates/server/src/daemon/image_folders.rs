@@ -12,6 +12,7 @@ use shared::data::{NodeKind, NodeModel};
 use shared::util::image_filename;
 use tracing::instrument;
 
+use crate::doctor::set_image_modes;
 use crate::konst::{ABOOT_ISO_VERSION, SHERPA_BLANK_DISK_DIR};
 use crate::services::image_store::{ImageKind, ImagePaths};
 
@@ -174,7 +175,8 @@ fn split_version(
 }
 
 /// Rename `source` onto `destination`, which is never replaced, in `model`'s `kind` folder, made
-/// when missing, returning whether it moved.
+/// when missing, then give it and everything under it the image modes, returning whether it
+/// moved.
 fn rename_into(
     paths: &ImagePaths,
     model: NodeModel,
@@ -198,6 +200,16 @@ fn rename_into(
     match fs::rename(source, destination) {
         Ok(()) => {
             tracing::info!(from = %source.display(), to = %destination.display(), "Moved an image into its kind folder");
+            match set_image_modes(&paths.images, destination) {
+                Ok(links) => {
+                    for link in links {
+                        tracing::warn!(path = %link.display(), "A symlink in a moved image folder; its mode is left as it is");
+                    }
+                }
+                Err(error) => {
+                    tracing::warn!(path = %destination.display(), error = %format!("{error:#}"), "Cannot set the image modes of the moved image; run `sherpad doctor --images`");
+                }
+            }
             true
         }
         Err(error) => {
@@ -220,8 +232,18 @@ mod tests {
     use tokio::runtime::Builder;
 
     use super::*;
-    use crate::konst::IMAGE_FOLDER_MODE;
+    use crate::konst::{IMAGE_FILE_MODE, IMAGE_FOLDER_MODE};
     use crate::log_capture::capture_log;
+
+    /// The permission bits of `path`.
+    fn mode(path: &Path) -> u32 {
+        fs::metadata(path).unwrap().permissions().mode() & 0o7777
+    }
+
+    /// Set the permission bits of `path` to `mode`.
+    fn set_mode(path: &Path, mode: u32) {
+        fs::set_permissions(path, Permissions::from_mode(mode)).unwrap();
+    }
 
     /// A database with a row of each model, kind and version of `rows`.
     async fn database(rows: &[(NodeModel, NodeKind, &str)]) -> Database {
@@ -287,8 +309,6 @@ mod tests {
         let vm = place(root, "ubuntu_linux/24.04/virtioa.qcow2", "vm");
         place(root, "ubuntu_linux/24.04/notes.txt", "mine");
         let unikernel = place(root, "nanos_unikernel/0.1/disk.qcow2", "unikernel");
-        let vm_folder = root.join("ubuntu_linux/24.04");
-        fs::set_permissions(&vm_folder, Permissions::from_mode(0o750)).unwrap();
         let inodes = [
             vm.metadata().unwrap().ino(),
             unikernel.metadata().unwrap().ino(),
@@ -317,14 +337,13 @@ mod tests {
                 "ubuntu_linux/virtual_machine/24.04/virtioa.qcow2",
             ]
         );
-        let moved_vm = root.join("ubuntu_linux/virtual_machine/24.04");
-        assert_eq!(
-            fs::metadata(&moved_vm).unwrap().permissions().mode() & 0o7777,
-            0o750
-        );
         assert_eq!(
             [
-                moved_vm.join(VM_DISK_FILENAME).metadata().unwrap().ino(),
+                root.join("ubuntu_linux/virtual_machine/24.04")
+                    .join(VM_DISK_FILENAME)
+                    .metadata()
+                    .unwrap()
+                    .ino(),
                 root.join("nanos_unikernel/unikernel/0.1/disk.qcow2")
                     .metadata()
                     .unwrap()
@@ -561,12 +580,80 @@ mod tests {
             "generic/unikernel/1.0",
             "arista_eos/virtual_machine",
         ] {
-            let mode = fs::metadata(root.join(folder))
-                .unwrap()
-                .permissions()
-                .mode()
-                & 0o7777;
+            let mode = mode(&root.join(folder));
             assert_eq!(mode, IMAGE_FOLDER_MODE, "{folder}: {mode:o}");
         }
+    }
+
+    #[test]
+    fn image_kind_folders_011_each_folder_the_move_moves_is_775_and_each_file_in_it_660() {
+        let images = TempDir::new().unwrap();
+        let root = images.path();
+        let moved = [
+            ("ubuntu_linux/24.04", "virtioa.qcow2"),
+            ("arista_eos/aboot_iso", "aboot.iso"),
+            ("generic/1.0", "virtioa.qcow2"),
+        ];
+        for (folder, file) in moved {
+            let file = place(root, &format!("{folder}/{file}"), "image");
+            set_mode(&file, 0o644);
+            set_mode(file.parent().unwrap(), 0o755);
+        }
+        let kernel = place(root, "generic/1.0/kernel.elf", "kernel");
+        set_mode(&kernel, 0o644);
+        place(root, "generic/1.0/disk.qcow2", "disk");
+
+        run_move(
+            root,
+            &[
+                (NodeModel::UbuntuLinux, NodeKind::VirtualMachine, "24.04"),
+                (NodeModel::Generic, NodeKind::VirtualMachine, "1.0"),
+                (NodeModel::Generic, NodeKind::Unikernel, "1.0"),
+            ],
+        );
+
+        let unikernel_file = image_filename(
+            &ModelKind::new(NodeModel::Generic, Some(NodeKind::Unikernel))
+                .unwrap()
+                .node_config()
+                .settings,
+        )
+        .unwrap();
+        for folder in [
+            "ubuntu_linux/virtual_machine/24.04",
+            "arista_eos/virtual_machine/aboot_iso",
+        ] {
+            let mode = mode(&root.join(folder));
+            assert_eq!(mode, IMAGE_FOLDER_MODE, "{folder}: {mode:o}");
+        }
+        for file in [
+            "ubuntu_linux/virtual_machine/24.04/virtioa.qcow2",
+            "arista_eos/virtual_machine/aboot_iso/aboot.iso",
+            "generic/virtual_machine/1.0/virtioa.qcow2",
+            &format!("generic/unikernel/1.0/{unikernel_file}"),
+        ] {
+            let mode = mode(&root.join(file));
+            assert_eq!(mode, IMAGE_FILE_MODE, "{file}: {mode:o}");
+        }
+    }
+
+    #[test]
+    fn image_kind_folders_012_the_blank_disk_folder_and_a_folder_the_move_leaves_keep_their_modes()
+    {
+        let images = TempDir::new().unwrap();
+        let root = images.path();
+        let blank_disk = place(root, "blank_disk/fat32.img", "disk");
+        set_mode(&blank_disk, 0o400);
+        set_mode(blank_disk.parent().unwrap(), 0o755);
+        let left = place(root, "ubuntu_linux/22.04/virtioa.qcow2", "vm");
+        set_mode(&left, 0o644);
+        set_mode(left.parent().unwrap(), 0o755);
+
+        run_move(root, &[]);
+
+        assert_eq!(mode(blank_disk.parent().unwrap()), 0o755);
+        assert_eq!(mode(&blank_disk), 0o400);
+        assert_eq!(mode(left.parent().unwrap()), 0o755);
+        assert_eq!(mode(&left), 0o644);
     }
 }

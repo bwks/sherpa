@@ -24,7 +24,7 @@ use shared::konst::SHERPA_IMAGES_PATH;
 use tracing::instrument;
 
 use crate::konst::{
-    ABOOT_ISO_VERSION, IMAGE_FOLDER_MODE, SANDBOX_STORE_DIR, SHERPA_BLANK_DISK_DIR,
+    ABOOT_ISO_VERSION, IMAGE_FILE_MODE, IMAGE_FOLDER_MODE, SANDBOX_STORE_DIR, SHERPA_BLANK_DISK_DIR,
 };
 
 /// Suffix of the file an image is written to before it is renamed into place.
@@ -254,13 +254,17 @@ impl StagedDisk {
         Ok(copied)
     }
 
-    /// Rename the complete partial file onto the destination and make the rename durable.
+    /// Give the complete partial file `IMAGE_FILE_MODE`, rename it onto the destination and make
+    /// the rename durable.
     ///
     /// # Errors
     ///
-    /// Fails when the rename or the directory sync fails; the partial file is then removed.
+    /// Fails when the mode cannot be set or the rename or the directory sync fails; the partial
+    /// file is then removed.
     #[instrument(level = "debug", skip(self), fields(destination = %self.destination.display()))]
     pub(crate) fn place(self) -> Result<PlacedDisk> {
+        fs::set_permissions(&self.partial, Permissions::from_mode(IMAGE_FILE_MODE))
+            .with_context(|| format!("Failed to set the mode of {}", self.partial.display()))?;
         let replaced = self.destination.exists();
         fs::rename(&self.partial, &self.destination).with_context(|| {
             format!(

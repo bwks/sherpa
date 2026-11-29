@@ -58,6 +58,7 @@ Each behaviour lists its cases. A case is one test, whose name is its ID: `<beha
 | 032 | A VM and a unikernel of one model imported at the same version each have their file in their own kind's folder | integration |
 | 033 | The version `aboot_iso`, the folder of the `arista_eos` Aboot ISO, is refused, saying so | unit |
 | 034 | Each folder an import makes, the model, kind and version folders, is `775` as soon as it is made | integration |
+| 035 | The file an import writes is `660`, whatever the source's mode and the umask | integration |
 
 ## `image_download`: a VM image is downloaded whole from a URL
 
@@ -83,6 +84,7 @@ Each behaviour lists its cases. A case is one test, whose name is its ID: `<beha
 | 015 | A download whose SHA-256 is not the one the source publishes is refused, leaving nothing at the path and no record | unit |
 | 016 | An Ubuntu download whose `SHA256SUMS` cannot be fetched, or does not list the image, is refused | unit |
 | 017 | A file to be replaced that has lab disks built on it is refused, and the file is as it was | unit |
+| 018 | The file a download writes is `660`, whatever the umask | unit |
 
 Only an Ubuntu release, downloaded without `--url`, publishes a SHA-256 (its `SHA256SUMS`); the Talos Image Factory and a `--url` are checked by length alone.
 

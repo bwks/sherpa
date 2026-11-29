@@ -373,12 +373,12 @@ Retired: sherpad does not move image folders. Cases 001 to 009 are retired, and 
 
 ## `image_kind_folders`: sherpad moves each image version folder into its kind folder at start
 
-**Statement:** at start, sherpad renames each folder at `IMAGES/<model>/<version>/` to `IMAGES/<model>/<kind>/<version>/`, the kind taken from the version's `node_image` rows, and `IMAGES/arista_eos/aboot_iso/` to `IMAGES/arista_eos/virtual_machine/aboot_iso/`; it changes no owner or mode of what it moves, makes each kind or version folder it needs `775`, replaces nothing, deletes no file, leaves and logs a folder with no VM or unikernel row and any entry it does not know, and leaves `blank_disk`, `sandbox` and the kind folders as they are, so a second start moves nothing.
+**Statement:** at start, sherpad renames each folder at `IMAGES/<model>/<version>/` to `IMAGES/<model>/<kind>/<version>/`, the kind taken from the version's `node_image` rows, and `IMAGES/arista_eos/aboot_iso/` to `IMAGES/arista_eos/virtual_machine/aboot_iso/`; it changes no owner of what it moves, sets each folder it moves into place to `775` and each file in it to `660` without following a symlink, makes each kind or version folder it needs `775`, replaces nothing, deletes no file, leaves and logs a folder with no VM or unikernel row and any entry it does not know, and leaves `blank_disk`, `sandbox` and the kind folders as they are, so a second start moves nothing.
 **Relied on by:** the admin after an update, every lab built from an image after it. **Priority:** P0.
 
 | Case | What it shows | Level |
 |---|---|---|
-| 001 | A VM and a unikernel version folder move into their kind folders by rename, with every file in them, the folder's mode and the files themselves kept | integration |
+| 001 | A VM and a unikernel version folder move into their kind folders by rename, with every file in them and the files themselves kept | integration |
 | 002 | A version recorded both as a VM and as a unikernel has each image's file moved into its own kind folder; a file of no image stays in the old folder, which is logged | integration |
 | 003 | The `arista_eos` Aboot ISO folder moves to `virtual_machine/aboot_iso` | integration |
 | 004 | `blank_disk`, a model's `sandbox` folder and a kind folder are left as they are, with no warning | integration |
@@ -388,6 +388,8 @@ Retired: sherpad does not move image folders. Cases 001 to 009 are retired, and 
 | 008 | A second start moves nothing and logs no move | integration |
 | 009 | After an update of a server with images from an earlier release, the images are in their kind folders and labs come up from them (no test yet) | e2e (fresh VM) |
 | 010 | Each kind folder and version folder the move makes is `775` as soon as it is made | integration |
+| 011 | Each version folder and the Aboot ISO folder the move moves, at `755`, is `775`, and each image file it moves, at `644`, is `660` | integration |
+| 012 | `blank_disk` and a version folder the move leaves keep their folder and file modes | integration |
 
 ## `upgraded_labs`: a lab an older release built keeps working
 

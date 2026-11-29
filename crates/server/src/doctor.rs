@@ -1,11 +1,13 @@
 use std::ffi::{CString, OsStr};
+use std::os::fd::AsFd;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
+use nix::NixPath;
 use nix::dir::Dir;
 use nix::errno::Errno;
-use nix::fcntl::OFlag;
+use nix::fcntl::{AT_FDCWD, OFlag};
 use nix::sys::stat::{FchmodatFlags, Mode, fchmod, fchmodat};
 use tracing::instrument;
 
@@ -34,26 +36,37 @@ const FOLDER_OPEN_FLAGS: OFlag = OFlag::O_RDONLY
 pub fn doctor(images: bool) -> Result<()> {
     if images {
         term_msg_surround("Fixing node image permissions");
-        for link in fix_image_permissions(Path::new(SHERPA_IMAGES_PATH), FILE_MODE)? {
+        let images = Path::new(SHERPA_IMAGES_PATH);
+        for link in set_image_modes(images, images)? {
             println!("Skipped symlink {}", link.display());
         }
     }
     Ok(())
 }
 
-/// Set the folder `path` and everything under it to the image modes without following a symlink,
-/// returning the symlinks it skipped.
-#[instrument(level = "debug", fields(path = %path.display()))]
-fn fix_image_permissions(path: &Path, file_mode: Mode) -> Result<Vec<PathBuf>> {
+/// Set `path`, the images folder `images` or a folder or file under it, and everything under it
+/// to the image modes without following a symlink, returning the symlinks it skipped.
+///
+/// # Errors
+///
+/// Fails when a folder cannot be opened or read, or a mode cannot be set.
+#[instrument(level = "debug", fields(images = %images.display(), path = %path.display()))]
+pub(crate) fn set_image_modes(images: &Path, path: &Path) -> Result<Vec<PathBuf>> {
     let mut links = Vec::new();
-    let blank_disks = path.join(SHERPA_BLANK_DISK_DIR);
-    match Dir::open(path, FOLDER_OPEN_FLAGS, Mode::empty()) {
-        Ok(folder) => fix_folder(folder, path, &blank_disks, file_mode, &mut links)?,
-        Err(Errno::ELOOP) => links.push(path.to_path_buf()),
-        Err(error) => {
-            return Err(error).with_context(|| format!("Failed to open {}", path.display()));
-        }
-    }
+    let blank_disks = images.join(SHERPA_BLANK_DISK_DIR);
+    let file_mode = if path.parent() == Some(blank_disks.as_path()) {
+        BLANK_DISK_FILE_MODE
+    } else {
+        FILE_MODE
+    };
+    fix_entry(
+        AT_FDCWD,
+        path.as_os_str(),
+        path,
+        &blank_disks,
+        file_mode,
+        &mut links,
+    )?;
     Ok(links)
 }
 
@@ -84,31 +97,48 @@ fn fix_folder(
             continue;
         }
         let child = path.join(OsStr::from_bytes(name.as_bytes()));
-        match Dir::openat(&folder, name.as_c_str(), FOLDER_OPEN_FLAGS, Mode::empty()) {
-            Ok(subfolder) => fix_folder(subfolder, &child, blank_disks, file_mode, links)?,
-            Err(Errno::ELOOP) => links.push(child),
-            Err(Errno::ENOTDIR) => {
-                match fchmodat(
-                    &folder,
-                    name.as_c_str(),
-                    file_mode,
-                    FchmodatFlags::NoFollowSymlink,
-                ) {
-                    Ok(()) => {}
-                    Err(Errno::EOPNOTSUPP) => links.push(child),
-                    Err(error) => {
-                        return Err(error).with_context(|| {
-                            format!("Failed to set the mode of {}", child.display())
-                        });
-                    }
-                }
-            }
-            Err(error) => {
-                return Err(error).with_context(|| format!("Failed to open {}", child.display()));
-            }
-        }
+        fix_entry(
+            &folder,
+            name.as_c_str(),
+            &child,
+            blank_disks,
+            file_mode,
+            links,
+        )?;
     }
     Ok(())
+}
+
+/// Set the entry `name` of the folder `parent`, at `path`, to `FOLDER_MODE` and walk it when it
+/// is a folder, or to `file_mode` when it is a file, adding it to `links` when it is a symlink.
+fn fix_entry<P: ?Sized + NixPath>(
+    parent: impl AsFd,
+    name: &P,
+    path: &Path,
+    blank_disks: &Path,
+    file_mode: Mode,
+    links: &mut Vec<PathBuf>,
+) -> Result<()> {
+    let parent = parent.as_fd();
+    match Dir::openat(parent, name, FOLDER_OPEN_FLAGS, Mode::empty()) {
+        Ok(folder) => fix_folder(folder, path, blank_disks, file_mode, links),
+        Err(Errno::ELOOP) => {
+            links.push(path.to_path_buf());
+            Ok(())
+        }
+        Err(Errno::ENOTDIR) => {
+            match fchmodat(parent, name, file_mode, FchmodatFlags::NoFollowSymlink) {
+                Ok(()) => Ok(()),
+                Err(Errno::EOPNOTSUPP) => {
+                    links.push(path.to_path_buf());
+                    Ok(())
+                }
+                Err(error) => Err(error)
+                    .with_context(|| format!("Failed to set the mode of {}", path.display())),
+            }
+        }
+        Err(error) => Err(error).with_context(|| format!("Failed to open {}", path.display())),
+    }
 }
 
 #[cfg(test)]
@@ -138,7 +168,7 @@ mod tests {
         fs::write(&blank_disk, "disk").unwrap();
         fs::set_permissions(&blank_disk, Permissions::from_mode(0o660)).unwrap();
 
-        fix_image_permissions(images.path(), FILE_MODE).unwrap();
+        set_image_modes(images.path(), images.path()).unwrap();
 
         for folder in [images.path(), &version, &blank_disks] {
             assert_eq!(mode(folder), 0o775, "{}", folder.display());
@@ -164,7 +194,7 @@ mod tests {
         fs::write(&image, "image").unwrap();
         fs::set_permissions(&image, Permissions::from_mode(0o644)).unwrap();
 
-        let links = fix_image_permissions(&images, FILE_MODE).unwrap();
+        let links = set_image_modes(&images, &images).unwrap();
 
         assert_eq!(links, vec![link]);
         assert_eq!(mode(&outside), 0o600);
@@ -183,7 +213,7 @@ mod tests {
         let image = version.join("virtioa.qcow2");
         fs::write(&image, "image").unwrap();
 
-        fix_image_permissions(images.path(), FILE_MODE).unwrap();
+        set_image_modes(images.path(), images.path()).unwrap();
 
         assert_eq!(mode(&image), 0o660);
     }
