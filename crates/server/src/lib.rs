@@ -15,6 +15,8 @@ mod log_capture;
 pub(crate) mod services;
 pub(crate) mod templates;
 pub(crate) mod tls;
+#[cfg(test)]
+mod umask_child;
 pub mod user;
 pub(crate) mod validate;
 

@@ -2,9 +2,8 @@
 //! kind folder, `IMAGES/<model>/<kind>/<version>/`, by rename only.
 
 use std::collections::HashMap;
-use std::fs::{self, Permissions};
+use std::fs;
 use std::io;
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 use anyhow::{Context, Result};
@@ -13,7 +12,7 @@ use shared::data::{NodeKind, NodeModel};
 use shared::util::image_filename;
 use tracing::instrument;
 
-use crate::konst::{ABOOT_ISO_VERSION, IMAGE_FOLDER_MODE, SHERPA_BLANK_DISK_DIR};
+use crate::konst::{ABOOT_ISO_VERSION, SHERPA_BLANK_DISK_DIR};
 use crate::services::image_store::{ImageKind, ImagePaths};
 
 /// The disk kinds recorded for each model and version, each with its file's name.
@@ -165,12 +164,7 @@ fn split_version(
             continue;
         }
         let folder = paths.version_dir(model, kind, version);
-        if let Err(error) = make_folder(
-            &paths.kind_dir(model, kind),
-            &paths.images.join(model.to_string()),
-        )
-        .and_then(|()| make_folder(&folder, path))
-        {
+        if let Err(error) = paths.make_folder(&folder) {
             tracing::warn!(path = %folder.display(), error = %format!("{error:#}"), "Cannot make the version folder; the image is left as it is");
             result.left += 1;
             continue;
@@ -193,7 +187,7 @@ fn rename_into(
     destination: &Path,
 ) -> bool {
     let kind_dir = paths.kind_dir(model, kind);
-    if let Err(error) = make_folder(&kind_dir, &paths.images.join(model.to_string())) {
+    if let Err(error) = paths.make_folder(&kind_dir) {
         tracing::warn!(path = %kind_dir.display(), error = %format!("{error:#}"), "Cannot make the kind folder; the image is left as it is");
         return false;
     }
@@ -217,26 +211,10 @@ fn rename_into(
     }
 }
 
-/// Make `folder` when it is missing, with the mode of `like`, or the image folder mode when
-/// `like` cannot be read.
-fn make_folder(folder: &Path, like: &Path) -> Result<()> {
-    match fs::create_dir(folder) {
-        Ok(()) => {}
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => return Ok(()),
-        Err(error) => {
-            return Err(error).with_context(|| format!("Cannot create {}", folder.display()));
-        }
-    }
-    let mode = fs::metadata(like).map_or(IMAGE_FOLDER_MODE, |metadata| {
-        metadata.permissions().mode() & 0o7777
-    });
-    fs::set_permissions(folder, Permissions::from_mode(mode))
-        .with_context(|| format!("Cannot set the mode of {}", folder.display()))
-}
-
 #[cfg(test)]
 mod tests {
-    use std::os::unix::fs::{MetadataExt, symlink};
+    use std::fs::Permissions;
+    use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
     use std::path::PathBuf;
 
     use db::DefaultRequest;
@@ -246,7 +224,9 @@ mod tests {
     use tokio::runtime::Builder;
 
     use super::*;
+    use crate::konst::IMAGE_FOLDER_MODE;
     use crate::log_capture::capture_log;
+    use crate::umask_child::under_umask;
 
     /// A database with a row of each model, kind and version of `rows`.
     async fn database(rows: &[(NodeModel, NodeKind, &str)]) -> Database {
@@ -557,5 +537,48 @@ mod tests {
         assert_eq!(moved, FolderMove::default());
         assert_eq!(tree(root), after_first);
         assert!(!log.contains("Moved"), "{log}");
+    }
+
+    #[test]
+    fn image_kind_folders_010_each_folder_the_move_makes_is_775_under_any_umask() {
+        if !under_umask(
+            module_path!(),
+            "image_kind_folders_010_each_folder_the_move_makes_is_775_under_any_umask",
+            0o077,
+        ) {
+            return;
+        }
+        let images = TempDir::new().unwrap();
+        let root = images.path();
+        place(root, "ubuntu_linux/24.04/virtioa.qcow2", "vm");
+        place(root, "generic/1.0/virtioa.qcow2", "vm");
+        place(root, "generic/1.0/kernel.elf", "kernel");
+        place(root, "generic/1.0/disk.qcow2", "disk");
+        place(root, "arista_eos/aboot_iso/aboot.iso", "aboot");
+
+        run_move(
+            root,
+            &[
+                (NodeModel::UbuntuLinux, NodeKind::VirtualMachine, "24.04"),
+                (NodeModel::Generic, NodeKind::VirtualMachine, "1.0"),
+                (NodeModel::Generic, NodeKind::Unikernel, "1.0"),
+            ],
+        );
+
+        for folder in [
+            "ubuntu_linux/virtual_machine",
+            "generic/virtual_machine",
+            "generic/virtual_machine/1.0",
+            "generic/unikernel",
+            "generic/unikernel/1.0",
+            "arista_eos/virtual_machine",
+        ] {
+            let mode = fs::metadata(root.join(folder))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o7777;
+            assert_eq!(mode, IMAGE_FOLDER_MODE, "{folder}: {mode:o}");
+        }
     }
 }

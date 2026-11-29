@@ -331,6 +331,9 @@ kind that has files, `ImageKind`:
 
 A container image is in Docker, so there is no `container` folder and `ImageKind` has no
 container kind. `sherpad init` makes each model's folder and its VM and unikernel kind folders.
+Every folder sherpad makes under the images folder, whether `init`, an import, a download, the
+move below or a sandbox store build makes it, is made by `ImagePaths::make_folder` and given
+`IMAGE_FOLDER_MODE` (`775`) at once, whatever the umask; a folder that is there is left as it is.
 `sandbox` and `aboot_iso` are refused as image versions (`validate_image_version`). Import and
 download write into the kind's version folder; delete removes the image's file, then its version
 folder and its kind folder each once empty, so another kind's files are never touched. The scan
@@ -339,8 +342,8 @@ skipping symlinks and `aboot_iso`.
 
 At start, `daemon::image_folders::move_image_folders` renames each folder at
 `IMAGES/<model>/<version>/` into the kind folder its `node_image` rows name, and `aboot_iso` into
-`arista_eos/virtual_machine/`. It only renames, so owners and modes stay; it makes a missing kind
-folder with the mode of the folder above it. It does not check for lab disks built on an image:
+`arista_eos/virtual_machine/`. It only renames, so the owners and modes of what it moves stay; a
+kind or version folder it makes is `775`, as above. It does not check for lab disks built on an image:
 the update script refuses a server with a lab, running or down (`check_no_labs`, which reads the
 lab folders in `/opt/sherpa/labs`). A version recorded as both a VM and a unikernel (`generic`)
 has each image's file moved into its own kind's folder. What it cannot place stays where it is

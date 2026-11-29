@@ -13,8 +13,9 @@
 //! A database row therefore always names a complete file. A complete file with no row (left by a
 //! crash between the rename and the row) is what the image scan adopts.
 
-use std::fs::{self, File};
+use std::fs::{self, DirBuilder, File, Permissions};
 use std::io::{self, BufReader, BufWriter};
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
@@ -22,7 +23,9 @@ use shared::data::{NodeKind, NodeModel};
 use shared::konst::SHERPA_IMAGES_PATH;
 use tracing::instrument;
 
-use crate::konst::{ABOOT_ISO_VERSION, SANDBOX_STORE_DIR, SHERPA_BLANK_DISK_DIR};
+use crate::konst::{
+    ABOOT_ISO_VERSION, IMAGE_FOLDER_MODE, SANDBOX_STORE_DIR, SHERPA_BLANK_DISK_DIR,
+};
 
 /// Suffix of the file an image is written to before it is renamed into place.
 const PARTIAL_SUFFIX: &str = ".partial";
@@ -117,6 +120,33 @@ impl ImagePaths {
     /// A blank disk template.
     pub(crate) fn blank_disk(&self, file: &str) -> PathBuf {
         self.images.join(SHERPA_BLANK_DISK_DIR).join(file)
+    }
+
+    /// Make `folder` and each missing folder between it and the images folder with
+    /// `IMAGE_FOLDER_MODE`, leaving the folders that are there as they are.
+    #[instrument(level = "debug", skip(self), fields(folder = %folder.display()))]
+    pub(crate) fn make_folder(&self, folder: &Path) -> Result<()> {
+        let relative = folder.strip_prefix(&self.images).with_context(|| {
+            format!(
+                "{} is not in the images folder {}",
+                folder.display(),
+                self.images.display()
+            )
+        })?;
+        let mut path = self.images.clone();
+        for name in relative {
+            path.push(name);
+            match DirBuilder::new().mode(IMAGE_FOLDER_MODE).create(&path) {
+                Ok(()) => fs::set_permissions(&path, Permissions::from_mode(IMAGE_FOLDER_MODE))
+                    .with_context(|| format!("Failed to set the mode of {}", path.display()))?,
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists && path.is_dir() => {}
+                Err(error) => {
+                    return Err(error)
+                        .with_context(|| format!("Failed to create {}", path.display()));
+                }
+            }
+        }
+        Ok(())
     }
 }
 

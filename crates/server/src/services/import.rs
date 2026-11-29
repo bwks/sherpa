@@ -245,7 +245,7 @@ async fn import_disk_image(
             if existing == ExistingDisk::Different {
                 ensure_disk_replaceable(pool, &version_dir, &version_disk, progress)?;
             }
-            Some(copy_disk_into_place(request, &version_dir, &version_disk, progress).await?)
+            Some(copy_disk_into_place(request, paths, &version_dir, &version_disk, progress).await?)
         }
     };
 
@@ -322,16 +322,16 @@ async fn file_len(path: &Path) -> Result<Option<u64>> {
     }
 }
 
-/// Copy the import's source to a staging file in `version_dir` and rename it onto `version_disk`.
+/// Copy the import's source to a staging file in `version_dir` of the images folder `paths` and
+/// rename it onto `version_disk`.
 async fn copy_disk_into_place(
     request: &ImportRequest,
+    paths: &ImagePaths,
     version_dir: &Path,
     version_disk: &Path,
     progress: &ProgressSender,
 ) -> Result<PlacedDisk> {
-    fs::create_dir_all(version_dir)
-        .await
-        .with_context(|| format!("Failed to create {}", version_dir.display()))?;
+    paths.make_folder(version_dir)?;
     let _ = progress.send_status(
         format!("Copying image to {}...", version_disk.display()),
         StatusKind::Progress,
@@ -1089,9 +1089,7 @@ async fn download_disk_image(
         .with_context(|| format!("{} is a container image, which has no disk", request.model))?;
     let version_dir = paths.disk_version_dir(request.model, kind, &request.version)?;
     let version_disk = version_dir.join(filename);
-    fs::create_dir_all(&version_dir)
-        .await
-        .with_context(|| format!("Failed to create {}", version_dir.display()))?;
+    paths.make_folder(&version_dir)?;
 
     let download_url = &download.url;
     let response = reqwest::get(download_url)
@@ -1186,10 +1184,13 @@ mod tests {
     use shared::konst::{UNIKERNEL_DISK_FILENAME, UNIKERNEL_KERNEL_FILENAME, VM_DISK_FILENAME};
     use std::fs;
     use std::io;
+    use std::os::unix::fs::PermissionsExt;
     use tokio::net::TcpListener;
     use tokio::sync::mpsc;
 
     use crate::api::errors::ApiError;
+    use crate::konst::IMAGE_FOLDER_MODE;
+    use crate::umask_child::under_umask;
 
     fn quiet_progress() -> ProgressSender {
         let (tx, _rx) = mpsc::unbounded_channel();
@@ -1350,7 +1351,9 @@ mod tests {
     }
 
     fn test_paths(root: &Path) -> ImagePaths {
-        ImagePaths::at(root.join("images"))
+        let images = root.join("images");
+        fs::create_dir_all(&images).unwrap();
+        ImagePaths::at(images)
     }
 
     /// A storage pool of these volumes, for tests.
@@ -1475,6 +1478,37 @@ mod tests {
         };
         assert_eq!(files("virtual_machine"), [b"vm disk".to_vec()]);
         assert_eq!(files("unikernel"), [b"unikernel".to_vec()]);
+    }
+
+    #[tokio::test]
+    async fn image_import_034_each_folder_an_import_makes_is_775_under_any_umask() {
+        if !under_umask(
+            module_path!(),
+            "image_import_034_each_folder_an_import_makes_is_775_under_any_umask",
+            0o077,
+        ) {
+            return;
+        }
+        let root = tempfile::tempdir().unwrap();
+        let paths = test_paths(root.path());
+        let source = root.path().join("source.qcow2");
+        fs::write(&source, b"whole image").unwrap();
+        let database = schema_db().await;
+
+        import_disk(&database, &paths, &source, "1").await.unwrap();
+
+        for folder in [
+            "ubuntu_linux",
+            "ubuntu_linux/virtual_machine",
+            "ubuntu_linux/virtual_machine/1",
+        ] {
+            let mode = fs::metadata(paths.images.join(folder))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o7777;
+            assert_eq!(mode, IMAGE_FOLDER_MODE, "{folder}: {mode:o}");
+        }
     }
 
     #[tokio::test]

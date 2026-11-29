@@ -271,8 +271,8 @@ sequenceDiagram
   powers the VM off. sherpad waits for the report, then for the domain to stop, and removes the
   VM, its disk, its config drive and the archive. The user sees a progress message while a
   store is made, and another while waiting for a store another operation is making.
-- **Placed.** sherpad makes `IMAGES/MODEL/sandbox/VERSION/`, giving it and `sandbox/` mode
-  `0775`, the images folder's, and renames the `.part` into it as `virtiob.qcow2` with mode
+- **Placed.** sherpad makes each missing folder of `IMAGES/MODEL/sandbox/VERSION/` with mode
+  `0775`, `IMAGE_FOLDER_MODE`, and renames the `.part` into it as `virtiob.qcow2` with mode
   `0660`, the modes `sherpad doctor` sets (`sandbox_106`). When it does not own the `.part` or
   the folder is on another filesystem, it copies the `.part` to `virtiob.qcow2.part` beside it,
   writes it to disk and renames that onto `virtiob.qcow2` (`sandbox_107`), then deletes the pool

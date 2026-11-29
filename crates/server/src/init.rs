@@ -17,8 +17,8 @@ use shared::konst::{
     SHERPA_USER_PASSWORD_ENV,
 };
 use shared::util::{
-    create_dir, default_config, file_exists, normalize_username, path_to_string,
-    term_msg_highlight, term_msg_surround, term_msg_underline, write_file_with_permissions,
+    create_dir, default_config, file_exists, normalize_username, term_msg_highlight,
+    term_msg_surround, term_msg_underline, write_file_with_permissions,
 };
 use shared::validators::{validate_ssh_key, validate_username};
 
@@ -78,13 +78,13 @@ pub async fn init(
     create_dir(SHERPA_DB_BACKUP_PATH)?;
     create_dir(SHERPA_IMAGES_PATH)?;
     let images = ImagePaths::installed();
-    create_dir(&path_to_string(&images.images.join(SHERPA_BLANK_DISK_DIR)))?;
+    images.make_folder(&images.images.join(SHERPA_BLANK_DISK_DIR))?;
 
     term_msg_underline("Creating Node Image Directories");
     for model in NodeModel::to_vec() {
-        create_dir(&path_to_string(&images.images.join(model.to_string())))?;
+        images.make_folder(&images.images.join(model.to_string()))?;
         for image_kind in model.kinds().iter().filter_map(|&kind| ImageKind::of(kind)) {
-            create_dir(&path_to_string(&images.kind_dir(model, image_kind)))?;
+            images.make_folder(&images.kind_dir(model, image_kind))?;
         }
     }
 

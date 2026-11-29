@@ -373,7 +373,7 @@ Retired: sherpad does not move image folders. Cases 001 to 009 are retired, and 
 
 ## `image_kind_folders`: sherpad moves each image version folder into its kind folder at start
 
-**Statement:** at start, sherpad renames each folder at `IMAGES/<model>/<version>/` to `IMAGES/<model>/<kind>/<version>/`, the kind taken from the version's `node_image` rows, and `IMAGES/arista_eos/aboot_iso/` to `IMAGES/arista_eos/virtual_machine/aboot_iso/`; it changes no owner or mode, replaces nothing, deletes no file, leaves and logs a folder with no VM or unikernel row and any entry it does not know, and leaves `blank_disk`, `sandbox` and the kind folders as they are, so a second start moves nothing.
+**Statement:** at start, sherpad renames each folder at `IMAGES/<model>/<version>/` to `IMAGES/<model>/<kind>/<version>/`, the kind taken from the version's `node_image` rows, and `IMAGES/arista_eos/aboot_iso/` to `IMAGES/arista_eos/virtual_machine/aboot_iso/`; it changes no owner or mode of what it moves, makes each kind or version folder it needs `775`, replaces nothing, deletes no file, leaves and logs a folder with no VM or unikernel row and any entry it does not know, and leaves `blank_disk`, `sandbox` and the kind folders as they are, so a second start moves nothing.
 **Relied on by:** the admin after an update, every lab built from an image after it. **Priority:** P0.
 
 | Case | What it shows | Level |
@@ -387,6 +387,7 @@ Retired: sherpad does not move image folders. Cases 001 to 009 are retired, and 
 | 007 | A folder whose destination is already there is left where it is, the destination is unchanged, and it is logged | integration |
 | 008 | A second start moves nothing and logs no move | integration |
 | 009 | After an update of a server with images from an earlier release, the images are in their kind folders and labs come up from them (no test yet) | e2e (fresh VM) |
+| 010 | Each kind folder and version folder the move makes is `775` as soon as it is made, under a umask of `0077` | integration |
 
 ## `upgraded_labs`: a lab an older release built keeps working, and sherpad says what needs the user
 
