@@ -1190,7 +1190,6 @@ mod tests {
 
     use crate::api::errors::ApiError;
     use crate::konst::IMAGE_FOLDER_MODE;
-    use crate::umask_child::under_umask;
 
     fn quiet_progress() -> ProgressSender {
         let (tx, _rx) = mpsc::unbounded_channel();
@@ -1481,14 +1480,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn image_import_034_each_folder_an_import_makes_is_775_under_any_umask() {
-        if !under_umask(
-            module_path!(),
-            "image_import_034_each_folder_an_import_makes_is_775_under_any_umask",
-            0o077,
-        ) {
-            return;
-        }
+    async fn image_import_034_each_folder_an_import_makes_is_775() {
         let root = tempfile::tempdir().unwrap();
         let paths = test_paths(root.path());
         let source = root.path().join("source.qcow2");

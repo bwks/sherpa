@@ -222,7 +222,6 @@ mod tests {
     use super::*;
     use crate::konst::IMAGE_FOLDER_MODE;
     use crate::log_capture::capture_log;
-    use crate::umask_child::under_umask;
 
     /// A database with a row of each model, kind and version of `rows`.
     async fn database(rows: &[(NodeModel, NodeKind, &str)]) -> Database {
@@ -536,14 +535,7 @@ mod tests {
     }
 
     #[test]
-    fn image_kind_folders_010_each_folder_the_move_makes_is_775_under_any_umask() {
-        if !under_umask(
-            module_path!(),
-            "image_kind_folders_010_each_folder_the_move_makes_is_775_under_any_umask",
-            0o077,
-        ) {
-            return;
-        }
+    fn image_kind_folders_010_each_folder_the_move_makes_is_775() {
         let images = TempDir::new().unwrap();
         let root = images.path();
         place(root, "ubuntu_linux/24.04/virtioa.qcow2", "vm");

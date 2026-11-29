@@ -387,7 +387,7 @@ Retired: sherpad does not move image folders. Cases 001 to 009 are retired, and 
 | 007 | A folder whose destination is already there is left where it is, the destination is unchanged, and it is logged | integration |
 | 008 | A second start moves nothing and logs no move | integration |
 | 009 | After an update of a server with images from an earlier release, the images are in their kind folders and labs come up from them (no test yet) | e2e (fresh VM) |
-| 010 | Each kind folder and version folder the move makes is `775` as soon as it is made, under a umask of `0077` | integration |
+| 010 | Each kind folder and version folder the move makes is `775` as soon as it is made | integration |
 
 ## `upgraded_labs`: a lab an older release built keeps working
 

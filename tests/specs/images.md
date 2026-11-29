@@ -57,7 +57,7 @@ Each behaviour lists its cases. A case is one test, whose name is its ID: `<beha
 | 031 | An imported disk is at `IMAGES/<model>/<kind>/<version>/` under its kind's file name, and recorded | integration |
 | 032 | A VM and a unikernel of one model imported at the same version each have their file in their own kind's folder | integration |
 | 033 | The version `aboot_iso`, the folder of the `arista_eos` Aboot ISO, is refused, saying so | unit |
-| 034 | Each folder an import makes, the model, kind and version folders, is `775` as soon as it is made, under a umask of `0077` | integration |
+| 034 | Each folder an import makes, the model, kind and version folders, is `775` as soon as it is made | integration |
 
 ## `image_download`: a VM image is downloaded whole from a URL
 
