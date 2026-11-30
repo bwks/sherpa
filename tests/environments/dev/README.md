@@ -46,7 +46,7 @@ it before the install.
 
 The lab must be brought up by a Sherpa user whose name can be a login on lab nodes. The built-in
 `sherpa-admin` and reserved names cannot start labs, and a user named `dev` would clash with the guest's own
-jump account (see step 14 below). Setup refuses a login named `dev` or `sherpa` before it changes
+jump account (see step 15 below). Setup refuses a login named `dev` or `sherpa` before it changes
 anything.
 
 ## NUMA layout
@@ -82,31 +82,35 @@ It is safe to run again with `sherpa provision`. It:
    the token's GitHub account with its no-reply address;
 5. clones `bwks/sherpa` and `bwks/sherpa-docs` into `~/code/rust/`. When they already exist it
    only fetches, so work in progress is never touched;
-6. installs `zensical` with uv on a uv-managed Python 3.15 (never the system Python), as a tool
+6. in `~/code/rust/sherpa`, sets `core.hooksPath` to `.githooks`, enabling the pre-commit hook,
+   and installs the tools in the checkout's `mise.toml`, which it trusts, so `rusty-lints` and
+   the checkout's other tools are on the `PATH` there. Running it again changes no file or branch
+   of the checkout;
+7. installs `zensical` with uv on a uv-managed Python 3.15 (never the system Python), as a tool
    on the `PATH`, at the version in sherpa-docs' `requirements.txt`, so `zensical build` and
    `zensical serve` work in `~/code/rust/sherpa-docs`;
-7. installs the [beautiful-rust](https://github.com/morganlinton/BeautifulRust) Claude Code
+8. installs the [beautiful-rust](https://github.com/morganlinton/BeautifulRust) Claude Code
    plugin (the `rust-best-practices`, `rust-review` and `rust-port` skills) for the guest
    agents, from a clone pinned to one commit in `~/.local/share/claude-marketplaces/`;
-8. before the server is installed, while `/opt/sherpa` does not exist, deletes the first-boot
+9. before the server is installed, while `/opt/sherpa` does not exist, deletes the first-boot
    `sherpa` account (uid 1000) that a guest built by an older Sherpa has, with its home and its
    line in `/etc/sudoers.d/90-cloud-init-users`, checking the changed file with `visudo` before it
    replaces the old one. It never touches an installed server;
-9. installs a Sherpa server with the checkout's `scripts/sherpa_install.sh`, which creates the
+10. installs a Sherpa server with the checkout's `scripts/sherpa_install.sh`, which creates the
    `sherpa` service account and adds the login to the `sherpa` group;
-10. on every run, checks that `sherpa` is that service account: a system uid, shell `nologin`,
+11. on every run, checks that `sherpa` is that service account: a system uid, shell `nologin`,
    not in `sudo`, no sudoers rule, no `authorized_keys`, and the owner of `/opt/sherpa`. If not,
    it stops and says what is wrong; it does not fix it;
-11. adds the login to the `docker`, `libvirt` and `kvm` groups, from its next session on;
-12. initializes the server unattended: it generates the `sherpa-admin` password, a `dev` user (an
+12. adds the login to the `docker`, `libvirt` and `kvm` groups, from its next session on;
+13. initializes the server unattended: it generates the `sherpa-admin` password, a `dev` user (an
    administrator) with its own password, and an SSH key `~/.ssh/id_ed25519` for it, kept in
    `~/.env.d/sherpa-account.env` (mode `600`). It runs `sherpad init` as `sherpa` with them,
    giving it a copy of the public key outside the login's home, which `sherpa` cannot read, and
    starts `sherpad`;
-13. copies the server's certificate from `/opt/sherpa/.certs` (readable only by `sherpa`) to
+14. copies the server's certificate from `/opt/sherpa/.certs` (readable only by `sherpa`) to
    `~/.sherpa/config/server.crt`, points the guest's `sherpa` CLI at its own server, trusting
    that copy, and logs in as `dev`;
-14. creates a `dev` OS account with the same SSH key and trusts the guest's own host key. The SSH
+15. creates a `dev` OS account with the same SSH key and trusts the guest's own host key. The SSH
    config Sherpa writes for each lab reaches its nodes through the server as the Sherpa user
    (`ProxyJump dev@<server>`), so lab tests and SSH provisioners need both, as on any Sherpa
    server.
@@ -300,10 +304,9 @@ through one: `ssh -F .sherpa/ssh/direct_config dev01 'bash -lc "cargo --version"
 - **Tests:** formatting, clippy, unit and database tests, integration tests and the lab tests all
   run in the guest, as described in [running tests](../../README.md). The guest's `sherpa` CLI
   is already logged in as `dev`.
-- **Pre-commit hook:** enable it once in each checkout with
-  `git config core.hooksPath .githooks`. It runs the `dev/check-*.sh` scripts, which refuse
-  lint exceptions, code in a `mod.rs`, code blocks in doc comments, issue and pull request
-  numbers in comments, and web UI template tags that decide from an enum's text; CI runs the
+- **Pre-commit hook:** provisioning enables it in `~/code/rust/sherpa` (step 6). It runs
+  `rusty-lints` and the `dev/check-*.sh` scripts, which refuse lint exceptions, code in a
+  `mod.rs`, code blocks in doc comments, issue and pull request numbers in comments, and web UI template tags that decide from an enum's text; CI runs the
   same checks. The list is in the [main README](../../../README.md#code-quality).
 
 Nested lab VMs run slower in the guest than on the host, so run the final check on the host
