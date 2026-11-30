@@ -3,8 +3,8 @@
 # in `sherpa server image list` in the guest, and `source`, the disk's path under
 # /opt/sherpa/images on the host. The source is its own key, not derived from the model, because
 # the host runs a released Sherpa whose folder names can differ from the guest's model names.
-# Sources follow the host's current folder names (0.7.x, the same as the models today); when the
-# host's update renames its folders, update the sources to match.
+# Sources follow the host's `<model>/<kind>/<version>/` folders. When an update of the host
+# renames its folders, update the sources to match.
 # The first version imported for a model becomes its default, so list the default first.
 # Container images are not here: the host keeps them in Docker, not in /opt/sherpa/images
 # (see README.md).
@@ -16,229 +16,234 @@
 [[images]]
 model = "alma_linux"
 version = "10-20241125"
-source = "alma_linux/10-20241125/virtioa.qcow2"
+source = "alma_linux/virtual_machine/10-20241125/virtioa.qcow2"
 
 [[images]]
 model = "alpine_linux"
 version = "3.23.0"
-source = "alpine_linux/3.23.0/virtioa.qcow2"
+source = "alpine_linux/virtual_machine/3.23.0/virtioa.qcow2"
 
 [[images]]
 model = "arista_eos"
 version = "4.35.3F"
-source = "arista_eos/4.35.3F/virtioa.qcow2"
+source = "arista_eos/virtual_machine/4.35.3F/virtioa.qcow2"
 
 [[images]]
 model = "aruba_aoscx"
 version = "10.16"
-source = "aruba_aoscx/10.16/virtioa.qcow2"
+source = "aruba_aoscx/virtual_machine/10.16/virtioa.qcow2"
 
 [[images]]
 model = "centos_linux"
 version = "10-20261021.0"
-source = "centos_linux/10-20261021.0/virtioa.qcow2"
+source = "centos_linux/virtual_machine/10-20261021.0/virtioa.qcow2"
 
 [[images]]
 model = "cisco_asa"
 version = "9-23-1"
-source = "cisco_asa/9-23-1/virtioa.qcow2"
+source = "cisco_asa/virtual_machine/9-23-1/virtioa.qcow2"
 
 [[images]]
 model = "cisco_cat8000"
 version = "17.16.01a"
-source = "cisco_cat8000/17.16.01a/virtioa.qcow2"
+source = "cisco_cat8000/virtual_machine/17.16.01a/virtioa.qcow2"
 
 [[images]]
 model = "cisco_cat9000"
 version = "17.15.03"
-source = "cisco_cat9000/17.15.03/virtioa.qcow2"
+source = "cisco_cat9000/virtual_machine/17.15.03/virtioa.qcow2"
 
 [[images]]
 model = "cisco_csr1000"
 version = "17.03.08a"
-source = "cisco_csr1000/17.03.08a/virtioa.qcow2"
+source = "cisco_csr1000/virtual_machine/17.03.08a/virtioa.qcow2"
 
 [[images]]
 model = "cisco_ftd"
 version = "7.7.0-89"
-source = "cisco_ftd/7.7.0-89/virtioa.qcow2"
+source = "cisco_ftd/virtual_machine/7.7.0-89/virtioa.qcow2"
 
 [[images]]
 model = "cisco_ios"
 version = "159-3.m10"
-source = "cisco_ios/159-3.m10/virtioa.qcow2"
+source = "cisco_ios/virtual_machine/159-3.m10/virtioa.qcow2"
 
 [[images]]
 model = "cisco_iosl2"
 version = "20200929"
-source = "cisco_iosl2/20200929/virtioa.qcow2"
+source = "cisco_iosl2/virtual_machine/20200929/virtioa.qcow2"
 
 [[images]]
 model = "cisco_iosxr9000"
 version = "25.1.1"
-source = "cisco_iosxr9000/25.1.1/virtioa.qcow2"
+source = "cisco_iosxr9000/virtual_machine/25.1.1/virtioa.qcow2"
 
 [[images]]
 model = "cisco_ise"
 version = "3.5.0"
-source = "cisco_ise/3.5.0/virtioa.qcow2"
+source = "cisco_ise/virtual_machine/3.5.0/virtioa.qcow2"
 
 [[images]]
 model = "cisco_nexus9300"
 version = "10.5.3.F"
-source = "cisco_nexus9300/10.5.3.F/virtioa.qcow2"
+source = "cisco_nexus9300/virtual_machine/10.5.3.F/virtioa.qcow2"
 
 [[images]]
 model = "cumulus_linux"
 version = "5.9.1"
-source = "cumulus_linux/5.9.1/virtioa.qcow2"
+source = "cumulus_linux/virtual_machine/5.9.1/virtioa.qcow2"
 
 [[images]]
 model = "devbox_linux"
 version = "ubuntu-26.04.05"
-source = "devbox_linux/ubuntu-26.04.05/virtioa.qcow2"
+source = "devbox_linux/virtual_machine/ubuntu-26.04.05/virtioa.qcow2"
 
 [[images]]
 model = "devbox_windows"
 version = "windows11-20261030"
-source = "devbox_windows/windows11-20261030/virtioa.qcow2"
+source = "devbox_windows/virtual_machine/windows11-20261030/virtioa.qcow2"
 
 [[images]]
 model = "fedora_linux"
 version = "43-1.6"
-source = "fedora_linux/43-1.6/virtioa.qcow2"
+source = "fedora_linux/virtual_machine/43-1.6/virtioa.qcow2"
 
 [[images]]
 model = "flatcar_linux"
 version = "20251215"
-source = "flatcar_linux/20251215/virtioa.qcow2"
+source = "flatcar_linux/virtual_machine/20251215/virtioa.qcow2"
+
+[[images]]
+model = "flatcar_sandbox"
+version = "4757.2.4"
+source = "flatcar_sandbox/virtual_machine/4757.2.4/virtioa.qcow2"
 
 [[images]]
 model = "free_bsd"
 version = "14.2"
-source = "free_bsd/14.2/virtioa.qcow2"
+source = "free_bsd/virtual_machine/14.2/virtioa.qcow2"
 
 [[images]]
 model = "infrahub_server"
 version = "1.10.6"
-source = "infrahub_server/1.10.6/virtioa.qcow2"
+source = "infrahub_server/virtual_machine/1.10.6/virtioa.qcow2"
 
 [[images]]
 model = "jenkins_server"
 version = "2.541.3"
-source = "jenkins_server/2.541.3/virtioa.qcow2"
+source = "jenkins_server/virtual_machine/2.541.3/virtioa.qcow2"
 
 [[images]]
 model = "juniper_evolved"
 version = "25.2R1.8"
-source = "juniper_evolved/25.2R1.8/virtioa.qcow2"
+source = "juniper_evolved/virtual_machine/25.2R1.8/virtioa.qcow2"
 
 [[images]]
 model = "juniper_router"
 version = "25.2R1.9"
-source = "juniper_router/25.2R1.9/virtioa.qcow2"
+source = "juniper_router/virtual_machine/25.2R1.9/virtioa.qcow2"
 
 [[images]]
 model = "juniper_srxv3"
 version = "23.2R2.21"
-source = "juniper_srxv3/23.2R2.21/virtioa.qcow2"
+source = "juniper_srxv3/virtual_machine/23.2R2.21/virtioa.qcow2"
 
 [[images]]
 model = "juniper_switch"
 version = "25.2R1.9"
-source = "juniper_switch/25.2R1.9/virtioa.qcow2"
+source = "juniper_switch/virtual_machine/25.2R1.9/virtioa.qcow2"
 
 [[images]]
 model = "kali_linux"
 version = "2026.1"
-source = "kali_linux/2026.1/virtioa.qcow2"
+source = "kali_linux/virtual_machine/2026.1/virtioa.qcow2"
 
 [[images]]
 model = "mikrotik_chr"
 version = "7.20.8"
-source = "mikrotik_chr/7.20.8/virtioa.qcow2"
+source = "mikrotik_chr/virtual_machine/7.20.8/virtioa.qcow2"
 
 [[images]]
 model = "nautobot_server"
 version = "3.0.9"
-source = "nautobot_server/3.0.9/virtioa.qcow2"
+source = "nautobot_server/virtual_machine/3.0.9/virtioa.qcow2"
 
 [[images]]
 model = "netbox_server"
 version = "4.5.5"
-source = "netbox_server/4.5.5/virtioa.qcow2"
+source = "netbox_server/virtual_machine/4.5.5/virtioa.qcow2"
 
 [[images]]
 model = "omarchy_linux"
 version = "4.5.0"
-source = "omarchy_linux/4.5.0/virtioa.qcow2"
+source = "omarchy_linux/virtual_machine/4.5.0/virtioa.qcow2"
 
 [[images]]
 model = "open_bsd"
 version = "7.8"
-source = "open_bsd/7.8/virtioa.qcow2"
+source = "open_bsd/virtual_machine/7.8/virtioa.qcow2"
 
 [[images]]
 model = "opensuse_linux"
 version = "15.6"
-source = "opensuse_linux/15.6/virtioa.qcow2"
+source = "opensuse_linux/virtual_machine/15.6/virtioa.qcow2"
 
 [[images]]
 model = "paloalto_panos"
 version = "11.1.6-h7"
-source = "paloalto_panos/11.1.6-h7/virtioa.qcow2"
+source = "paloalto_panos/virtual_machine/11.1.6-h7/virtioa.qcow2"
 
 [[images]]
 model = "redhat_linux"
 version = "10.2"
-source = "redhat_linux/10.2/virtioa.qcow2"
+source = "redhat_linux/virtual_machine/10.2/virtioa.qcow2"
 
 [[images]]
 model = "rocky_linux"
 version = "10-20260212"
-source = "rocky_linux/10-20260212/virtioa.qcow2"
+source = "rocky_linux/virtual_machine/10-20260212/virtioa.qcow2"
 
 [[images]]
 model = "signoz_server"
 version = "0.1.0"
-source = "signoz_server/0.1.0/virtioa.qcow2"
+source = "signoz_server/virtual_machine/0.1.0/virtioa.qcow2"
 
 [[images]]
 model = "sonic_linux"
 version = "20251215"
-source = "sonic_linux/20251215/virtioa.qcow2"
+source = "sonic_linux/virtual_machine/20251215/virtioa.qcow2"
 
 [[images]]
 model = "suse_linux"
 version = "15.SP7"
-source = "suse_linux/15.SP7/virtioa.qcow2"
+source = "suse_linux/virtual_machine/15.SP7/virtioa.qcow2"
 
 [[images]]
 model = "talos_linux"
 version = "1.14.4"
-source = "talos_linux/1.14.4/virtioa.qcow2"
+source = "talos_linux/virtual_machine/1.14.4/virtioa.qcow2"
 
 [[images]]
 model = "ubuntu_linux"
 version = "24.04"
-source = "ubuntu_linux/24.04/virtioa.qcow2"
+source = "ubuntu_linux/virtual_machine/24.04/virtioa.qcow2"
 
 [[images]]
 model = "ubuntu_linux"
 version = "26.04"
-source = "ubuntu_linux/26.04/virtioa.qcow2"
+source = "ubuntu_linux/virtual_machine/26.04/virtioa.qcow2"
 
 [[images]]
 model = "virt_server"
 version = "24.04.01"
-source = "virt_server/24.04.01/virtioa.qcow2"
+source = "virt_server/virtual_machine/24.04.01/virtioa.qcow2"
 
 [[images]]
 model = "windows_server"
 version = "2022-20261026"
-source = "windows_server/2022-20261026/virtioa.qcow2"
+source = "windows_server/virtual_machine/2022-20261026/virtioa.qcow2"
 
 # vEOS boots from the Aboot ISO; without it `sherpa up` fails for an arista_eos virtual machine.
 [[extra_files]]
 path = "arista_eos/virtual_machine/aboot_iso/aboot.iso"
-source = "arista_eos/aboot_iso/aboot.iso"
+source = "arista_eos/virtual_machine/aboot_iso/aboot.iso"
