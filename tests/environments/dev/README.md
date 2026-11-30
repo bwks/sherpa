@@ -253,8 +253,8 @@ Some images need a file that an import does not bring: vEOS boots from the Aboot
 fails for a VM `arista_eos` node. Each `[[images]]` entry in `images.toml` has a `model`, a
 `version` and a `source`, the disk's path under `/opt/sherpa/images` on the host. The source is
 its own key because the host runs a released Sherpa whose folder names can differ from the
-guest's model names. The sources follow the host's current folder names, which since its 0.7
-update match the models; when an update renames the host's folders, update the sources.
+guest's model names. The sources follow the host's `<model>/<kind>/<version>/` folders; when an
+update renames the host's folders, update the sources.
 `images.toml` lists the extra files under `[[extra_files]]`, each a `path` under
 `/opt/sherpa/images` in the guest and a `source` under `/opt/sherpa/images` on the host. After
 the images, the script compares each file's SHA-256 on the host and in the guest and skips it

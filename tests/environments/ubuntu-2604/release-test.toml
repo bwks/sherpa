@@ -20,7 +20,7 @@ cpu_count = 4
 boot_disk_size = 30
 
 [image]
-path = "/opt/sherpa/images/ubuntu_linux/26.04/virtioa.qcow2"
+path = "/opt/sherpa/images/ubuntu_linux/virtual_machine/26.04/virtioa.qcow2"
 build = "20260927"
 sha256 = "8800651811af9a85465ad1d552add729947bb16488dddb4a9b5305a3d97332b2"
 
