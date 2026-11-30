@@ -2,6 +2,26 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.9.7] - 2026-11-30
+
+### Features
+
+- Add the net_bsd node model (#1002) by @bwks ([2c9b14e](https://github.com/bwks/sherpa/commit/2c9b14e2f3ef8e72ddf53d0223c27e1a43ddf196))
+- Trim the net_bsd doc comments to their purpose (#1002) by @bwks ([b11270f](https://github.com/bwks/sherpa/commit/b11270f4d153374c8ea0df2a3c9774d7d14f6c57))
+- Put the dev net_bsd image source in the kind folder layout (#1002) by @bwks ([423f468](https://github.com/bwks/sherpa/commit/423f468e69c80d43b5961fe2f722b780af66dbf8))
+
+### Documentation
+
+- Run doctor --images after updating to 0.9.6 by @bwks ([51bee4f](https://github.com/bwks/sherpa/commit/51bee4feab049e764c2975900f2ffe9854d9b2f1))
+
+### Testing
+
+- Seed creates extra file folders with doctor's mode by @bwks ([9705a33](https://github.com/bwks/sherpa/commit/9705a333482d62425aca339d561507c77629ccd6))
+- Seed the sandbox base image by @bwks ([b35b34a](https://github.com/bwks/sherpa/commit/b35b34afeb83be7864f08a79f4fc2fca1bea49ff))
+- Seed extra image files with doctor's mode by @bwks ([77f4d03](https://github.com/bwks/sherpa/commit/77f4d0305eb6ec6173c3ac8787a82cc7226665d6))
+- Provisioning enables the dev servers' pre-commit hook by @bwks ([a5bde5b](https://github.com/bwks/sherpa/commit/a5bde5b0c00eccaf3ab9d04b51ecbd48fb06d727))
+- Host image paths in the kind folder layout by @bwks ([191867a](https://github.com/bwks/sherpa/commit/191867a3bec3543517ec59a0a616fe5896b966ad))
+
 ## [0.9.6] - 2026-11-29
 
 ### Upgrade notes
