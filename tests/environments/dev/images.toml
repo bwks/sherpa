@@ -166,7 +166,7 @@ source = "nautobot_server/3.0.9/virtioa.qcow2"
 [[images]]
 model = "net_bsd"
 version = "10.1"
-source = "net_bsd/10.1/virtioa.qcow2"
+source = "net_bsd/virtual_machine/10.1/virtioa.qcow2"
 
 [[images]]
 model = "netbox_server"
