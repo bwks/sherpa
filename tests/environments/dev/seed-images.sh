@@ -15,7 +15,8 @@
 # of its `source` on the host and its `path` in the guest, both under /opt/sherpa/images, and skips
 # the file if they match. Otherwise it copies the file through the same staging directory, checks
 # its SHA-256 there, and installs it at its path in the guest, owned by the guest's `sherpa`
-# account, mode 660 as `sherpad doctor --images` sets it.
+# account, mode 660. Each missing folder on the way is created as sherpa:sherpa, mode 775; folders
+# that exist are left alone. Both modes are the ones `sherpad doctor --images` sets.
 #
 # The host path is each entry's own, not derived from the model or the guest path, so a host on a
 # release whose folder names differ from the guest's model names still seeds it. The sources in
@@ -233,8 +234,14 @@ while read -r path source; do
         failed+=("${path}")
         continue
     fi
+    make_dirs=""
+    dir="$(dirname "${path}")"
+    while [ "${dir}" != "." ]; do
+        make_dirs="{ test -d ${GUEST_IMAGES}/${dir} || install -d -o sherpa -g sherpa -m 775 ${GUEST_IMAGES}/${dir}; } && ${make_dirs}"
+        dir="$(dirname "${dir}")"
+    done
     echo "==> ${path}: installing at ${dest}"
-    if ! guest "sudo -u sherpa mkdir -p $(dirname "${dest}") && sudo install -o sherpa -g sherpa -m 660 ${staged} ${dest}"; then
+    if ! guest "sudo sh -c '${make_dirs}install -o sherpa -g sherpa -m 660 ${staged} ${dest}'"; then
         echo "==> ${path}: install failed; the staged copy is kept at ${staged}" >&2
         failed+=("${path}")
         continue

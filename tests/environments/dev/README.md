@@ -264,7 +264,9 @@ update renames the host's folders, update the sources.
 the images, the script compares each file's SHA-256 on the host and in the guest and skips it
 when they match. Otherwise it copies the file through the same staging folder, checks the
 copy's SHA-256, and installs it at its `path` in the guest, owned by the guest's `sherpa`
-account and mode `660`, as `sherpad doctor --images` sets it, creating its folders as `sherpa`.
+account and mode `660`. Each of its folders that is missing is created owned by `sherpa:sherpa`
+and mode `775`; folders that exist are left as they are. Both modes are the ones
+`sherpad doctor --images` sets.
 Files are reported and counted like the images: missing on the host, a failed copy or a checksum mismatch is a failure.
 
 Container images are not seeded: the host's `/opt/sherpa/images` holds no container image to
