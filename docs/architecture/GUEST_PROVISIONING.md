@@ -33,6 +33,8 @@ config or ZTP off, as the generated config it would go into is replaced or not m
 cannot add an account at boot (Talos, application containers, unikernels) have none; FTDv's day-0
 config sets its own `admin` password, so `admin` is its recorded login. Each account keeps its OS's
 native tools (`sudo`, `doas`, `wheel`), and nothing is installed at boot, so nodes need no internet.
+On the BSDs the account has `sh` as its shell and `wheel` as its admin group, with `doas` on
+OpenBSD, and the OS picks the home, which is under `/usr/home` on FreeBSD.
 
 A login name or key a model cannot take is refused, or left out and reported, before anything is
 created (`guest_account::node_account`, from `validate::validate_login_name` and
@@ -45,11 +47,12 @@ as the SSH config and what the person types would then disagree.
 the plain password only when it takes nothing else, or does not verify a hash, and its config is
 not served over the network; a config served over TFTP or HTTP (vEOS, Junos, SONiC) carries only
 a SHA-crypt hash, as anything on the management network can fetch it. Hashes have no `rounds=`
-field, which not every device reads. OpenBSD's crypt takes only bcrypt, so cloud-init hashes it on
-the node. NetBSD's crypt takes no SHA-crypt, and the cloud-init of its images cannot hash (Python
-3.13 has no `crypt` module and the image has no passlib), so it gets an Argon2id hash, the PHC
-string `shared::auth::password::argon2id_hash` makes, which NetBSD's crypt reads. Aruba AOS-CX has no hashed form and serves its config over TFTP, so both its accounts are
-locked with a password nobody keeps (`template::aruba_aos::LOCKED_PASSWORD`) and log in by key
+field, which not every device reads. FreeBSD takes the SHA-512-crypt hash. OpenBSD's crypt takes
+only bcrypt, so it gets the plain password and cloud-init hashes it on the node. NetBSD's crypt
+takes no SHA-crypt, and the cloud-init of its images cannot hash (Python 3.13 has no `crypt` module
+and the image has no passlib), so it gets an Argon2id hash, the PHC string
+`shared::auth::password::argon2id_hash` makes, which NetBSD's crypt reads. Aruba AOS-CX has no
+hashed form and serves its config over TFTP, so both its accounts are locked with a password nobody keeps (`template::aruba_aos::LOCKED_PASSWORD`) and log in by key
 only; an account with no password at all would take an empty one on its console and REST API.
 A device password set later applies only to nodes built or redeployed after it.
 
@@ -88,8 +91,12 @@ once the owner's exists. cloudbase-init ignores `permissions`, so private files 
 
 ## Per-OS adjustments
 
-Each cloud-init quirk is handled in one place whose doc comment says why: in `node_ops`,
-`cloud_init_ipv6_address`, `cloud_init_manage_etc_hosts`, `cloud_init_sudo_rule` and
-`cloud_init_ssh_pwauth`; in `template`, `CloudInitResolvConf::lab_dns` and `CloudInitUser::groups`;
+Each cloud-init quirk is handled in one place. OpenBSD and NetBSD get no IPv6 address in
+`network-config` (`node_ops::cloud_init_ipv6_address`): cloud-init's renderers for them never write
+one, and OpenBSD's crashes on the IPv6 default route, which leaves the node with no network at all.
+Neither has cloud-init manage `/etc/hosts` (`node_ops::cloud_init_manage_etc_hosts`): cloud-init
+ships no hosts template for them, so the module fails and cloud-init reports an error; the node's
+name resolves through the lab DNS instead. The other quirks are handled where the doc comment says
+why: in `node_ops`, `cloud_init_sudo_rule` and `cloud_init_ssh_pwauth`; in `template`, `CloudInitResolvConf::lab_dns` and `CloudInitUser::groups`;
 and `konst::NODE_NIXOS_SHELL`. The NixOS image's own part is its `configuration.nix` in
 [bwks/nixos-image](https://github.com/bwks/nixos-image).

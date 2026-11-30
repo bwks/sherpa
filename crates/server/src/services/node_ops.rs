@@ -2266,10 +2266,6 @@ fn build_windows_private_file_acls(
 // ============================================================================
 
 /// The IPv6 address to put in a node's cloud-init `network-config`.
-///
-/// OpenBSD and NetBSD get none: cloud-init's renderers for them never write IPv6 addresses.
-/// OpenBSD's also crashes on the IPv6 default route, which leaves the node with no network at
-/// all.
 fn cloud_init_ipv6_address(
     model_kind: data::ModelKind,
     address: Option<Ipv6Addr>,
@@ -2281,9 +2277,6 @@ fn cloud_init_ipv6_address(
 }
 
 /// Whether cloud-init should manage a node's `/etc/hosts`.
-///
-/// OpenBSD and NetBSD do not: cloud-init ships no hosts template for them, so the module fails
-/// and cloud-init reports an error. The node's name resolves through the lab DNS instead.
 fn cloud_init_manage_etc_hosts(model_kind: data::ModelKind) -> bool {
     !matches!(
         model_kind.model(),

@@ -526,46 +526,36 @@ pub(crate) fn nixos_cloud_init_user(account: &GuestAccount) -> Result<CloudInitU
     })
 }
 
-/// The owner's account on FreeBSD, OpenBSD and NetBSD, which keeps their native tools: `sh` as
-/// the shell and `wheel`, with `doas` on OpenBSD. The OS picks the home, which is under
-/// `/usr/home` on FreeBSD. Each gets the device password in a form its crypt(3) takes:
-/// FreeBSD the SHA-512-crypt hash; OpenBSD, whose crypt takes only bcrypt, the password itself,
-/// which cloud-init hashes on the node; NetBSD, which takes no SHA-crypt and whose cloud-init
-/// cannot hash, an Argon2id hash.
-///
-/// # Errors
-///
-/// - As [`cloud_init_user`]
-///
+/// The owner's cloud-init account on FreeBSD, OpenBSD and NetBSD, in each OS's own shell, admin
+/// group, home and password form.
 #[instrument(level = "debug", skip(account))]
 pub(crate) fn bsd_cloud_init_user(
     account: &GuestAccount,
     model: NodeModel,
 ) -> Result<CloudInitUser> {
-    let user = CloudInitUser {
+    let password = &account.device_password;
+    let (plain_text_passwd, hashed_passwd) = match model {
+        NodeModel::OpenBsd => (Some(device_password(password, PasswordForm::Plain)?), None),
+        NodeModel::NetBsd => (
+            None,
+            Some(device_password(password, PasswordForm::Argon2id)?),
+        ),
+        _ => (
+            None,
+            Some(device_password(
+                password,
+                PasswordForm::Hashed(CryptHash::Sha512),
+            )?),
+        ),
+    };
+    Ok(CloudInitUser {
         homedir: None,
         groups: vec!["wheel".to_owned()],
         shell: "/bin/sh".to_owned(),
+        plain_text_passwd,
+        hashed_passwd,
         ..cloud_init_user(account)?
-    };
-    match model {
-        NodeModel::OpenBsd => Ok(CloudInitUser {
-            plain_text_passwd: Some(device_password(
-                &account.device_password,
-                PasswordForm::Plain,
-            )?),
-            hashed_passwd: None,
-            ..user
-        }),
-        NodeModel::NetBsd => Ok(CloudInitUser {
-            hashed_passwd: Some(device_password(
-                &account.device_password,
-                PasswordForm::Argon2id,
-            )?),
-            ..user
-        }),
-        _ => Ok(user),
-    }
+    })
 }
 
 /// The owner's account on Windows: a local administrator with the device password, which
@@ -932,7 +922,6 @@ pub(crate) mod tests {
             assert_eq!(user.shell, "/bin/sh", "{model}");
             assert_eq!(user.groups, vec!["wheel"], "{model}");
             assert_eq!(user.ssh_authorized_keys, vec![KEY], "{model}");
-            // FreeBSD homes are under /usr/home, so the OS picks the home.
             assert_eq!(user.homedir, None, "{model}");
         }
     }

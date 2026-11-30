@@ -17,8 +17,7 @@ pub fn hash_password(password: &str) -> Result<String> {
     argon2id_hash(password)
 }
 
-/// `password` hashed with Argon2id, default parameters and a random 16-byte salt from the
-/// operating system, in PHC string format, which is also the crypt(3) form NetBSD reads.
+/// Hashes `password` with Argon2id into a PHC string.
 ///
 /// # Errors
 ///
