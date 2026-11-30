@@ -96,6 +96,7 @@ pub enum NodeModel {
 
     FreeBsd,
     OpenBsd,
+    NetBsd,
 
     ForgejoForge,
     GitlabCe,
@@ -215,6 +216,7 @@ impl fmt::Display for NodeModel {
             // BSD
             NodeModel::FreeBsd => write!(f, "free_bsd"),
             NodeModel::OpenBsd => write!(f, "open_bsd"),
+            NodeModel::NetBsd => write!(f, "net_bsd"),
 
             // Generic
             NodeModel::Generic => write!(f, "generic"),
@@ -322,6 +324,7 @@ impl FromStr for NodeModel {
             // BSD
             "free_bsd" => Ok(NodeModel::FreeBsd),
             "open_bsd" => Ok(NodeModel::OpenBsd),
+            "net_bsd" => Ok(NodeModel::NetBsd),
 
             // Generic
             "generic" => Ok(NodeModel::Generic),
@@ -445,6 +448,7 @@ impl NodeModel {
             | NodeModel::WindowsServer
             | NodeModel::FreeBsd
             | NodeModel::OpenBsd
+            | NodeModel::NetBsd
             | NodeModel::InfrahubServer
             | NodeModel::JenkinsServer
             | NodeModel::NautobotServer
@@ -2024,6 +2028,16 @@ impl NodeConfig {
                 ..node_base::cloud_init_vm_settings()
             }),
             ..node_base::cloud_init_vm(NodeModel::OpenBsd)
+        }
+    }
+    #[must_use]
+    pub fn net_bsd() -> NodeConfig {
+        NodeConfig {
+            settings: KindSettings::VirtualMachine(VmSettings {
+                os_variant: OsVariant::Bsd,
+                ..node_base::cloud_init_vm_settings()
+            }),
+            ..node_base::cloud_init_vm(NodeModel::NetBsd)
         }
     }
     #[must_use]

@@ -182,6 +182,7 @@ impl ModelKind {
             // BSD
             NodeModel::FreeBsd => NodeConfig::free_bsd(),
             NodeModel::OpenBsd => NodeConfig::open_bsd(),
+            NodeModel::NetBsd => NodeConfig::net_bsd(),
 
             // Windows
             NodeModel::DevboxWindows => NodeConfig::devbox_windows(),
@@ -251,6 +252,7 @@ impl ModelKind {
             | NodeModel::VirtServer
             | NodeModel::FreeBsd
             | NodeModel::OpenBsd
+            | NodeModel::NetBsd
             | NodeModel::DevboxWindows
             | NodeModel::WindowsServer
             | NodeModel::AlpineLinux => &[Ztp::CloudInit],

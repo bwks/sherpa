@@ -9,7 +9,7 @@ at first boot: generated in `server::services::node_ops` and `guest_account`, re
 
 | Method | Models | Delivered as |
 |---|---|---|
-| cloud-init | Linux cloud images, NixOS, appliances, Alpine, FreeBSD, OpenBSD | NoCloud ISO (`user-data`, `meta-data`, `network-config`) |
+| cloud-init | Linux cloud images, NixOS, appliances, Alpine, FreeBSD, OpenBSD, NetBSD | NoCloud ISO (`user-data`, `meta-data`, `network-config`) |
 | Ignition | Flatcar | JSON in the storage pool, named by the domain's `<sysinfo type='fwcfg'>` entry, so libvirt labels it and adds it to the VM's AppArmor profile, which a raw `-fw_cfg` argument would not |
 | cloudbase-init | Windows | NoCloud ISO with cloudbase-init `user-data` |
 
@@ -46,7 +46,9 @@ the plain password only when it takes nothing else, or does not verify a hash, a
 not served over the network; a config served over TFTP or HTTP (vEOS, Junos, SONiC) carries only
 a SHA-crypt hash, as anything on the management network can fetch it. Hashes have no `rounds=`
 field, which not every device reads. OpenBSD's crypt takes only bcrypt, so cloud-init hashes it on
-the node. Aruba AOS-CX has no hashed form and serves its config over TFTP, so both its accounts are
+the node. NetBSD's crypt takes no SHA-crypt, and the cloud-init of its images cannot hash (Python
+3.13 has no `crypt` module and the image has no passlib), so it gets an Argon2id hash, the PHC
+string `shared::auth::password::argon2id_hash` makes, which NetBSD's crypt reads. Aruba AOS-CX has no hashed form and serves its config over TFTP, so both its accounts are
 locked with a password nobody keeps (`template::aruba_aos::LOCKED_PASSWORD`) and log in by key
 only; an account with no password at all would take an empty one on its console and REST API.
 A device password set later applies only to nodes built or redeployed after it.

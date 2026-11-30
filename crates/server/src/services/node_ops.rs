@@ -2267,24 +2267,28 @@ fn build_windows_private_file_acls(
 
 /// The IPv6 address to put in a node's cloud-init `network-config`.
 ///
-/// OpenBSD gets none: cloud-init's OpenBSD renderer never writes IPv6 addresses, and it
-/// crashes on the IPv6 default route, which leaves the node with no network at all.
+/// OpenBSD and NetBSD get none: cloud-init's renderers for them never write IPv6 addresses.
+/// OpenBSD's also crashes on the IPv6 default route, which leaves the node with no network at
+/// all.
 fn cloud_init_ipv6_address(
     model_kind: data::ModelKind,
     address: Option<Ipv6Addr>,
 ) -> Option<Ipv6Addr> {
     match model_kind.model() {
-        data::NodeModel::OpenBsd => None,
+        data::NodeModel::OpenBsd | data::NodeModel::NetBsd => None,
         _ => address,
     }
 }
 
 /// Whether cloud-init should manage a node's `/etc/hosts`.
 ///
-/// OpenBSD does not: cloud-init ships no hosts template for it, so the module fails and
-/// cloud-init reports an error. The node's name resolves through the lab DNS instead.
+/// OpenBSD and NetBSD do not: cloud-init ships no hosts template for them, so the module fails
+/// and cloud-init reports an error. The node's name resolves through the lab DNS instead.
 fn cloud_init_manage_etc_hosts(model_kind: data::ModelKind) -> bool {
-    !matches!(model_kind.model(), data::NodeModel::OpenBsd)
+    !matches!(
+        model_kind.model(),
+        data::NodeModel::OpenBsd | data::NodeModel::NetBsd
+    )
 }
 
 /// The doas rule giving `wheel` admin rights on OpenBSD, where doas is the native tool: the
@@ -2355,7 +2359,8 @@ fn generate_cloud_init_ztp(
         | data::NodeModel::VirtServer
         | data::NodeModel::Generic
         | data::NodeModel::FreeBsd
-        | data::NodeModel::OpenBsd => linux_cloud_init(node, node_image, ztp, &dir),
+        | data::NodeModel::OpenBsd
+        | data::NodeModel::NetBsd => linux_cloud_init(node, node_image, ztp, &dir),
         data::NodeModel::DevboxWindows | data::NodeModel::WindowsServer => {
             windows_cloudbase_init(node, ztp, &dir)
         }
@@ -5445,6 +5450,7 @@ echo "$*" >> '{}'
             data::NodeModel::UbuntuLinux,
             data::NodeModel::AlpineLinux,
             data::NodeModel::FreeBsd,
+            data::NodeModel::NetBsd,
             data::NodeModel::WindowsServer,
         ] {
             let node = topology::NodeExpanded {
@@ -5589,6 +5595,54 @@ echo "$*" >> '{}'
             },
             v6: None,
         }
+    }
+
+    #[test]
+    fn config_addressing_019_a_netbsd_nodes_network_config_has_no_ipv6_address() {
+        let dir = tempdir().unwrap();
+        let root = dir.path().to_str().unwrap();
+        let account = test_account("alice", &[OWNER_KEY]);
+        let network = data::SherpaNetwork {
+            v6: Some(data::NetworkV6 {
+                prefix: "2001:db8::/64".parse().unwrap(),
+                first: "2001:db8::1".parse().unwrap(),
+                last: "2001:db8::ffff".parse().unwrap(),
+                boot_server: "2001:db8::2".parse().unwrap(),
+                network: "2001:db8::".parse().unwrap(),
+                prefix_length: 64,
+            }),
+            ..nocloud_test_network()
+        };
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let progress = ProgressSender::new(tx);
+        let dns = util::default_dns(&network);
+        let ztp = NodeZtp {
+            lab_dir: root,
+            boot_dir: root,
+            tftp_dir: root,
+            images_dir: root,
+            device_password: &account.device_password,
+            dns: &dns,
+            mgmt_net: &network,
+            progress: &progress,
+            node_ipv4_address: "192.0.2.10".parse().unwrap(),
+            mac_address: "52:54:00:00:00:01",
+            node_name_with_lab: "vm-test",
+            cert_paths: None,
+            guest_account: Some(&account),
+        };
+        let model_kind = ModelKind::default_for(data::NodeModel::NetBsd);
+        let node = topology::NodeExpanded {
+            name: "bsd1".to_owned(),
+            model_kind,
+            ipv6_address: Some("2001:db8::10".parse().unwrap()),
+            ..Default::default()
+        };
+        linux_cloud_init(&node, &model_kind.node_config(), &ztp, root).unwrap();
+        let network_config =
+            fs::read_to_string(format!("{root}/{CLOUD_INIT_NETWORK_CONFIG}")).unwrap();
+        assert!(network_config.contains("192.0.2.10"), "{network_config}");
+        assert!(!network_config.contains("2001:db8"), "{network_config}");
     }
 
     #[test]

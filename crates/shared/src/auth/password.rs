@@ -13,17 +13,21 @@ use crate::validators::validate_password_strength;
 ///
 /// Returns an error if password validation fails or hashing fails.
 pub fn hash_password(password: &str) -> Result<String> {
-    // Validate password strength first
     validate_password_strength(password)?;
+    argon2id_hash(password)
+}
 
-    // Hash the password with Argon2id (default parameters) and a random 16-byte salt from the
-    // operating system
-    let argon2 = Argon2::default();
-    let password_hash = argon2
+/// `password` hashed with Argon2id, default parameters and a random 16-byte salt from the
+/// operating system, in PHC string format, which is also the crypt(3) form NetBSD reads.
+///
+/// # Errors
+///
+/// Returns an error if hashing fails.
+pub fn argon2id_hash(password: &str) -> Result<String> {
+    let password_hash = Argon2::default()
         .hash_password(password.as_bytes())
         .map_err(|e| anyhow!("Failed to hash password: {e}"))?
         .to_string();
-
     Ok(password_hash)
 }
 
