@@ -809,3 +809,49 @@ _stub_docker_with_containers() {
     _blank_disks_case_010 "${SCRIPT}"
     _blank_disks_case_010 "${UPDATE_SCRIPT}"
 }
+
+# Stub getent, id and usermod for ensure_kvm_members: libvirt-qemu's groups are $1 and sherpa's
+# $2, and each usermod call is written to ${MOCK_BIN}/usermod.log.
+_stub_kvm_members() {
+    cat > "${MOCK_BIN}/getent" <<'STUB'
+#!/bin/bash
+[ "$1 $2" = "group kvm" ] && echo "kvm:x:993:"
+STUB
+    cat > "${MOCK_BIN}/id" <<STUB
+#!/bin/bash
+case "\$1 \$2" in
+    "-u libvirt-qemu"|"-u sherpa") echo 64055 ;;
+    "-nG libvirt-qemu") echo "$1" ;;
+    "-nG sherpa") echo "$2" ;;
+    *) exit 1 ;;
+esac
+STUB
+    cat > "${MOCK_BIN}/usermod" <<STUB
+#!/bin/bash
+echo "\$*" >> "${MOCK_BIN}/usermod.log"
+STUB
+    chmod +x "${MOCK_BIN}/getent" "${MOCK_BIN}/id" "${MOCK_BIN}/usermod"
+}
+
+# Run ensure_kvm_members of the script $1 with the stubs first on PATH.
+_run_ensure_kvm_members() {
+    run bash -c "
+        PATH='${MOCK_BIN}:${PATH}'
+        source '$1'
+        ensure_kvm_members
+    "
+}
+
+@test "install_host_020_libvirt_qemu_and_sherpa_are_added_to_kvm_only_when_not_in_it" {
+    _stub_kvm_members "libvirt-qemu" "sherpa kvm docker"
+    _run_ensure_kvm_members "${STRIPPED_SCRIPT}"
+    [ "$status" -eq 0 ]
+    [ "$(cat "${MOCK_BIN}/usermod.log")" = "-aG kvm libvirt-qemu" ]
+    [[ "$output" == *"sherpa is in group kvm"* ]]
+
+    rm "${MOCK_BIN}/usermod.log"
+    _stub_kvm_members "kvm libvirt-qemu" "sherpa kvm"
+    _run_ensure_kvm_members "${STRIPPED_SCRIPT}"
+    [ "$status" -eq 0 ]
+    [ ! -e "${MOCK_BIN}/usermod.log" ]
+}
