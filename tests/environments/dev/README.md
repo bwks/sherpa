@@ -46,7 +46,7 @@ it before the install.
 
 The lab must be brought up by a Sherpa user whose name can be a login on lab nodes. The built-in
 `sherpa-admin` and reserved names cannot start labs, and a user named `dev` would clash with the guest's own
-jump account (see step 14 below). Setup refuses a login named `dev` or `sherpa` before it changes
+jump account (see step 15 below). Setup refuses a login named `dev` or `sherpa` before it changes
 anything.
 
 ## NUMA layout
@@ -82,31 +82,35 @@ It is safe to run again with `sherpa provision`. It:
    the token's GitHub account with its no-reply address;
 5. clones `bwks/sherpa` and `bwks/sherpa-docs` into `~/code/rust/`. When they already exist it
    only fetches, so work in progress is never touched;
-6. installs `zensical` with uv on a uv-managed Python 3.15 (never the system Python), as a tool
+6. in `~/code/rust/sherpa`, sets `core.hooksPath` to `.githooks`, enabling the pre-commit hook,
+   and installs the tools in the checkout's `mise.toml`, which it trusts, so `rusty-lints` and
+   the checkout's other tools are on the `PATH` there. Running it again changes no file or branch
+   of the checkout;
+7. installs `zensical` with uv on a uv-managed Python 3.15 (never the system Python), as a tool
    on the `PATH`, at the version in sherpa-docs' `requirements.txt`, so `zensical build` and
    `zensical serve` work in `~/code/rust/sherpa-docs`;
-7. installs the [beautiful-rust](https://github.com/morganlinton/BeautifulRust) Claude Code
+8. installs the [beautiful-rust](https://github.com/morganlinton/BeautifulRust) Claude Code
    plugin (the `rust-best-practices`, `rust-review` and `rust-port` skills) for the guest
    agents, from a clone pinned to one commit in `~/.local/share/claude-marketplaces/`;
-8. before the server is installed, while `/opt/sherpa` does not exist, deletes the first-boot
+9. before the server is installed, while `/opt/sherpa` does not exist, deletes the first-boot
    `sherpa` account (uid 1000) that a guest built by an older Sherpa has, with its home and its
    line in `/etc/sudoers.d/90-cloud-init-users`, checking the changed file with `visudo` before it
    replaces the old one. It never touches an installed server;
-9. installs a Sherpa server with the checkout's `scripts/sherpa_install.sh`, which creates the
+10. installs a Sherpa server with the checkout's `scripts/sherpa_install.sh`, which creates the
    `sherpa` service account and adds the login to the `sherpa` group;
-10. on every run, checks that `sherpa` is that service account: a system uid, shell `nologin`,
+11. on every run, checks that `sherpa` is that service account: a system uid, shell `nologin`,
    not in `sudo`, no sudoers rule, no `authorized_keys`, and the owner of `/opt/sherpa`. If not,
    it stops and says what is wrong; it does not fix it;
-11. adds the login to the `docker`, `libvirt` and `kvm` groups, from its next session on;
-12. initializes the server unattended: it generates the `sherpa-admin` password, a `dev` user (an
+12. adds the login to the `docker`, `libvirt` and `kvm` groups, from its next session on;
+13. initializes the server unattended: it generates the `sherpa-admin` password, a `dev` user (an
    administrator) with its own password, and an SSH key `~/.ssh/id_ed25519` for it, kept in
    `~/.env.d/sherpa-account.env` (mode `600`). It runs `sherpad init` as `sherpa` with them,
    giving it a copy of the public key outside the login's home, which `sherpa` cannot read, and
    starts `sherpad`;
-13. copies the server's certificate from `/opt/sherpa/.certs` (readable only by `sherpa`) to
+14. copies the server's certificate from `/opt/sherpa/.certs` (readable only by `sherpa`) to
    `~/.sherpa/config/server.crt`, points the guest's `sherpa` CLI at its own server, trusting
    that copy, and logs in as `dev`;
-14. creates a `dev` OS account with the same SSH key and trusts the guest's own host key. The SSH
+15. creates a `dev` OS account with the same SSH key and trusts the guest's own host key. The SSH
    config Sherpa writes for each lab reaches its nodes through the server as the Sherpa user
    (`ProxyJump dev@<server>`), so lab tests and SSH provisioners need both, as on any Sherpa
    server.
@@ -237,9 +241,9 @@ that fails to import is reported, the rest go on, and the script exits with stat
 guest's CLI is already logged in, so no password is needed. The first version imported for a
 model becomes its default, so `images.toml` lists the default first.
 
-`images.toml` names one version of every VM model the host has, about 117 GiB in all, of which
-`cisco_ise` is 23 GiB. With the toolchains and checkouts that fills about half of a guest's
-300 GiB disk. An import briefly needs the image twice, the staged copy and the imported one.
+`images.toml` names one version of every VM model the host has, including `flatcar_sandbox`,
+the base image sandboxes boot, about 117 GiB in all, of which `cisco_ise` is 23 GiB. With the
+toolchains and checkouts that fills about half of a guest's 300 GiB disk. An import briefly needs the image twice, the staged copy and the imported one.
 Unikernel images (`nanos_unikernel`, `unikraft_unikernel`) are not seeded: their folders hold
 `disk.qcow2` or `kernel.elf`, not a `virtioa.qcow2`.
 
@@ -253,15 +257,17 @@ Some images need a file that an import does not bring: vEOS boots from the Aboot
 fails for a VM `arista_eos` node. Each `[[images]]` entry in `images.toml` has a `model`, a
 `version` and a `source`, the disk's path under `/opt/sherpa/images` on the host. The source is
 its own key because the host runs a released Sherpa whose folder names can differ from the
-guest's model names. The sources follow the host's current folder names, which since its 0.7
-update match the models; when an update renames the host's folders, update the sources.
+guest's model names. The sources follow the host's `<model>/<kind>/<version>/` folders; when an
+update renames the host's folders, update the sources.
 `images.toml` lists the extra files under `[[extra_files]]`, each a `path` under
 `/opt/sherpa/images` in the guest and a `source` under `/opt/sherpa/images` on the host. After
 the images, the script compares each file's SHA-256 on the host and in the guest and skips it
 when they match. Otherwise it copies the file through the same staging folder, checks the
 copy's SHA-256, and installs it at its `path` in the guest, owned by the guest's `sherpa`
-account and mode `644`, creating its folders as `sherpa`. Files are reported and
-counted like the images: missing on the host, a failed copy or a checksum mismatch is a failure.
+account and mode `660`. Each of its folders that is missing is created owned by `sherpa:sherpa`
+and mode `775`; folders that exist are left as they are. Both modes are the ones
+`sherpad doctor --images` sets.
+Files are reported and counted like the images: missing on the host, a failed copy or a checksum mismatch is a failure.
 
 Container images are not seeded: the host's `/opt/sherpa/images` holds no container image to
 copy, and `sherpa server image import` takes a container image only as a `docker save` archive.
@@ -300,10 +306,9 @@ through one: `ssh -F .sherpa/ssh/direct_config dev01 'bash -lc "cargo --version"
 - **Tests:** formatting, clippy, unit and database tests, integration tests and the lab tests all
   run in the guest, as described in [running tests](../../README.md). The guest's `sherpa` CLI
   is already logged in as `dev`.
-- **Pre-commit hook:** enable it once in each checkout with
-  `git config core.hooksPath .githooks`. It runs the `dev/check-*.sh` scripts, which refuse
-  lint exceptions, code in a `mod.rs`, code blocks in doc comments, issue and pull request
-  numbers in comments, and web UI template tags that decide from an enum's text; CI runs the
+- **Pre-commit hook:** provisioning enables it in `~/code/rust/sherpa` (step 6). It runs
+  `rusty-lints` and the `dev/check-*.sh` scripts, which refuse lint exceptions, code in a
+  `mod.rs`, code blocks in doc comments, issue and pull request numbers in comments, and web UI template tags that decide from an enum's text; CI runs the
   same checks. The list is in the [main README](../../../README.md#code-quality).
 
 Nested lab VMs run slower in the guest than on the host, so run the final check on the host

@@ -11,6 +11,7 @@ set -euo pipefail
 CODE_DIR="${HOME}/code/rust"
 MISE="${HOME}/.local/bin/mise"
 REPOS=(bwks/sherpa bwks/sherpa-docs)
+SHERPA_CHECKOUT="${CODE_DIR}/sherpa"
 SHERPA_BASE="/opt/sherpa"
 # The server's service account, made by the installer: a system uid with no login.
 SERVICE_ACCOUNT="sherpa"
@@ -141,6 +142,18 @@ clone_repos() {
             "${MISE}" trust "${dir}/mise.toml"
         fi
     done
+}
+
+# The sherpa checkout's pre-commit hook and the tools it runs: the hook from .githooks, and the
+# tools in the checkout's mise.toml, which clone_repos trusts, such as rusty-lints. Neither
+# changes the checkout's files or branch, so running it again leaves the work in it as it is.
+setup_sherpa_checkout() {
+    log "Enabling the pre-commit hook and installing the tools of the sherpa checkout"
+    git -C "${SHERPA_CHECKOUT}" config core.hooksPath .githooks
+    (
+        cd "${SHERPA_CHECKOUT}"
+        retry env -u RUSTC_WRAPPER "${MISE}" install --yes
+    )
 }
 
 # Zensical for building sherpa-docs (`zensical build`, `zensical serve`), as a uv tool in
@@ -409,6 +422,7 @@ main() {
     install_tools
     setup_git
     clone_repos
+    setup_sherpa_checkout
     install_docs_tools
     install_claude_plugins
     configure_claude_attribution
