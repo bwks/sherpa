@@ -147,14 +147,14 @@ Each behaviour lists its cases. A case is one test, whose name is its ID: `<beha
 | 096 | Down and resume refuse a node whose model runs in a sandbox but which was made before it ran in one, saying to destroy the lab and bring it up again | integration |
 | 097 | The sandboxes' host keys are read all at once, so sandboxes whose sshd does not answer add one probe's wait to up and to a scan, not one each, and a key that cannot be recorded leaves the others recorded | unit |
 | 098 | Up reads no host key from the sandbox of a node that failed, and reads the others' | unit |
-| 099 | A blank disk, which a Docker store is made in, is a QCOW2 volume of its size with no backing store, owned by sherpad with an imported image's mode, `0660`, so it is moved to the images folder as it is | unit |
+| 099 | A blank disk, which a Docker store is made in, is a QCOW2 volume of its size with no backing store, owned by sherpad with an imported image's mode, `0640`, so it is moved to the images folder as it is | unit |
 | 100 | A sandbox's domain carries the CPU pins, NUMA node, disk cache and I/O and interface queues of its node's tuning, as a VM's does, with no queues on the sandbox's own NIC, and no tuning when the node has none | unit |
 | 101 | The sandbox and the Docker store VM have no VNC, guest agent channel, USB controller, `ds=nocloud` sysinfo, video or memory balloon | unit |
 | 102 | The sandbox and the Docker store VM boot their disk only, so the firmware never tries the config drive | unit |
 | 103 | Each data interface on a link is a domain NIC on its tap, each on a bridge a bridge NIC of the domain on its tap, each with the MAC the guest names it by, and one on no link is no NIC of the domain | unit |
 | 104 | The sandbox's guest sets the kernel's console log level to 4, the one `quiet` gives, once its root file system is up, so the kernel prints only errors on the network OS's serial console; the Docker store VM does not | unit |
 | 105 | A Docker store is keyed by its model and version: `virtiob.qcow2` in the version's folder of the model's `sandbox` folder in the images folder, such as `arista_eos/sandbox/4.35.0F/virtiob.qcow2` | unit |
-| 106 | A finished store is moved from the storage pool to its folder, whose missing model, `sandbox` and version folders are made `775`, and has an imported image's mode | unit |
+| 106 | A finished store is moved from the storage pool to its folder, whose missing model, `sandbox` and version folders are made `775`, and has an imported image's group and mode, `kvm` and `640` | unit |
 | 107 | A store that cannot be renamed to its folder is copied beside its path and renamed onto it, so it is never seen half written, and a failed copy leaves nothing | unit |
 | 108 | Up refuses a sandbox node whose manifest `image` is another repo than its image record's while it plans, before creating anything, naming the node, both repos and the model and version; the recorded repo, or no `image`, is taken (redeploy refuses it with the same check) | unit |
 

@@ -17,6 +17,18 @@ An image is a model, a kind (virtual machine, container or unikernel) and a vers
 
 Each behaviour lists its cases. A case is one test, whose name is its ID: `<behaviour>_<NNN>_<description>`, such as `image_delete_002_a_container_image_a_running_container_runs_is_not_deleted`. The level is the highest that can show the case: e2e through the `sherpa` CLI, integration against real libvirt, Docker, the database or a running sherpad, unit only for logic with too many branches to cover above.
 
+## `image_owner`: `sherpa` owns every image file, and QEMU reads it through the `kvm` group
+
+**Statement:** every file under `IMAGES/` is `sherpa`'s with group `kvm`, `640`, the blank disk templates `400`, and a running VM does not change that: each file under `IMAGES/` a domain opens, a base image or a sandbox Docker store behind a lab overlay, is marked in the domain XML for libvirt never to relabel it, while the lab's own disks in the storage pool are relabelled as libvirt does.
+**Relied on by:** sherpad, which replaces, moves and deletes image files as `sherpa`; the admin; every lab built from an image. **Priority:** P1.
+
+| Case | What it shows | Level |
+|---|---|---|
+| 001 | The domain of a VM on an overlay names its base image under `IMAGES/` as the overlay's backing store with `<seclabel model='dac' relabel='no'/>`, and no disk in the storage pool, the overlay and a copied CD-ROM, carries one | unit |
+| 002 | The domain of a VM whose boot disk is a full copy has no backing store | unit |
+| 003 | A sandbox's base image and its Docker store are image files, which libvirt does not relabel, and its overlays and config drive in the storage pool are not | unit |
+| 004 | While a lab with an Ubuntu VM and a cEOS sandbox runs, and after it is destroyed, the base images and the Docker store stay `sherpa:kvm` `640` (no test yet) | e2e |
+
 ## `image_import`: an imported disk image is on the server whole, or not at all
 
 **Statement:** importing or uploading an image puts the whole file on the server and records it under a version that is a plain name, never a path, or leaves the server as it was.
@@ -58,7 +70,7 @@ Each behaviour lists its cases. A case is one test, whose name is its ID: `<beha
 | 032 | A VM and a unikernel of one model imported at the same version each have their file in their own kind's folder | integration |
 | 033 | The version `aboot_iso`, the folder of the `arista_eos` Aboot ISO, is refused, saying so | unit |
 | 034 | Each folder an import makes, the model, kind and version folders, is `775` as soon as it is made | integration |
-| 035 | The file an import writes is `660`, whatever the source's mode and the umask | integration |
+| 035 | The file an import writes is `640` with group `kvm`, whatever the source's mode and the umask | integration |
 
 ## `image_download`: a VM image is downloaded whole from a URL
 
@@ -84,7 +96,7 @@ Each behaviour lists its cases. A case is one test, whose name is its ID: `<beha
 | 015 | A download whose SHA-256 is not the one the source publishes is refused, leaving nothing at the path and no record | unit |
 | 016 | An Ubuntu download whose `SHA256SUMS` cannot be fetched, or does not list the image, is refused | unit |
 | 017 | A file to be replaced that has lab disks built on it is refused, and the file is as it was | unit |
-| 018 | The file a download writes is `660`, whatever the umask | unit |
+| 018 | The file a download writes is `640` with group `kvm`, whatever the umask | unit |
 
 Only an Ubuntu release, downloaded without `--url`, publishes a SHA-256 (its `SHA256SUMS`); the Talos Image Factory and a `--url` are checked by length alone.
 

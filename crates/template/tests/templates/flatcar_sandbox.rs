@@ -10,8 +10,8 @@ use tempfile::TempDir;
 use toml::Value as TomlValue;
 
 use shared::data::{
-    ConnectionTypes, DiskCache, DiskIo, Interface, InterfaceType, NodeBootDisk, NodeCpu,
-    NodeInterfaces, NodeNuma,
+    ConnectionTypes, DiskBacking, DiskCache, DiskFile, DiskFormats, DiskIo, Interface,
+    InterfaceType, NodeBootDisk, NodeCpu, NodeInterfaces, NodeNuma,
 };
 use shared::util::base64_decode;
 use template::{
@@ -19,6 +19,10 @@ use template::{
     ReportScript, SANDBOX_CONFIG_DRIVE_MOUNT, SANDBOX_CONTAINER_BODY, SANDBOX_LOGIN, SandboxDomain,
     SandboxGuest, SandboxOwnNic, WritableVolume, store_vm_ignition_json,
 };
+
+const FLATCAR_BASE: &str =
+    "/opt/sherpa/images/flatcar_sandbox/virtual_machine/4757.2.4/virtioa.qcow2";
+const DOCKER_STORE: &str = "/opt/sherpa/images/arista_eos/sandbox/4.35.0F/virtiob.qcow2";
 
 const OWNER_KEYS: [&str; 2] = [
     "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOwner1",
@@ -387,14 +391,34 @@ fn domain_interface(
     }
 }
 
+/// A file in the storage pool, which libvirt relabels.
+fn pool_file(path: &str) -> DiskFile {
+    DiskFile {
+        path: path.to_owned(),
+        image: false,
+    }
+}
+
+/// A QCOW2 image file under the images folder, which libvirt never relabels.
+fn image_base(path: &str) -> DiskBacking {
+    DiskBacking {
+        file: DiskFile {
+            path: path.to_owned(),
+            image: true,
+        },
+        format: DiskFormats::Qcow2,
+    }
+}
+
 fn flatcar_vm(name: &str, disk: &str, config_drive: &str) -> FlatcarDomain {
     FlatcarDomain {
         name: name.to_owned(),
         memory: 2048,
         vcpus: 2,
         qemu_bin: "/usr/bin/qemu-system-x86_64".to_owned(),
-        disk: disk.to_owned(),
-        config_drive: config_drive.to_owned(),
+        disk: pool_file(disk),
+        base: image_base(FLATCAR_BASE),
+        config_drive: pool_file(config_drive),
     }
 }
 
@@ -404,11 +428,13 @@ fn sandbox_domain(tuning: DomainTuning) -> DomainTemplate {
         memory: 6144,
         vcpus: 2,
         qemu_bin: "/usr/bin/qemu-system-x86_64".to_owned(),
-        disk: "/opt/sherpa/libvirt/images/ceos1-abc12345-hdd.qcow2".to_owned(),
-        config_drive: "/opt/sherpa/libvirt/images/ceos1-abc12345.iso".to_owned(),
+        disk: pool_file("/opt/sherpa/libvirt/images/ceos1-abc12345-hdd.qcow2"),
+        base: image_base(FLATCAR_BASE),
+        config_drive: pool_file("/opt/sherpa/libvirt/images/ceos1-abc12345.iso"),
     }
     .sandbox(SandboxDomain {
-        docker_disk: "/opt/sherpa/libvirt/images/ceos1-abc12345-docker.qcow2".to_owned(),
+        docker_disk: pool_file("/opt/sherpa/libvirt/images/ceos1-abc12345-docker.qcow2"),
+        docker_store: image_base(DOCKER_STORE),
         lab_id: "abc12345".to_owned(),
         management_network: "sherpa-management-abc12345".to_owned(),
         interfaces: vec![
@@ -455,8 +481,8 @@ fn store_vm_domain() -> DomainTemplate {
         "/opt/sherpa/libvirt/images/flatcar-docker-0123.iso",
     )
     .store_vm(
-        "/opt/sherpa/libvirt/images/flatcar-docker-0123.qcow2.part".to_owned(),
-        "/opt/sherpa/libvirt/images/flatcar-docker-0123.tar".to_owned(),
+        pool_file("/opt/sherpa/libvirt/images/flatcar-docker-0123.qcow2.part"),
+        pool_file("/opt/sherpa/libvirt/images/flatcar-docker-0123.tar"),
         "/opt/sherpa/run/sandbox/flatcar-docker-0123.status".to_owned(),
     )
 }
@@ -485,10 +511,16 @@ fn sandbox_001_the_domain_boots_its_disk_with_its_docker_disk_and_the_ignition_c
     assert!(!xml.contains("<loader"));
     assert!(xml.contains(
         "<source file='/opt/sherpa/libvirt/images/ceos1-abc12345-hdd.qcow2'/>\
+         <backingStore type='file'><format type='qcow2'/>\
+         <source file='/opt/sherpa/images/flatcar_sandbox/virtual_machine/4757.2.4/virtioa.qcow2'>\
+         <seclabel model='dac' relabel='no'/></source></backingStore>\
          <target dev='vda' bus='virtio'/>"
     ));
     assert!(xml.contains(
         "<source file='/opt/sherpa/libvirt/images/ceos1-abc12345-docker.qcow2'/>\
+         <backingStore type='file'><format type='qcow2'/>\
+         <source file='/opt/sherpa/images/arista_eos/sandbox/4.35.0F/virtiob.qcow2'>\
+         <seclabel model='dac' relabel='no'/></source></backingStore>\
          <target dev='vdb' bus='virtio'/>"
     ));
     assert!(xml.contains(

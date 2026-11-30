@@ -1696,11 +1696,17 @@ fn vm_disks(
         )
         .join(VM_DISK_FILENAME);
     let dst_boot_disk = format!("{SHERPA_STORAGE_POOL_PATH}/{node_name_with_lab}-hdd.qcow2");
+    let method = node.boot_disk.clone_method.unwrap_or_default();
+    let images = Path::new(images_dir);
+    let boot_backing = (method == data::DiskImageCloneMethod::Overlay).then(|| data::DiskBacking {
+        file: data::DiskFile::new(util::path_to_string(&src_boot_disk), images),
+        format: data::DiskFormats::Qcow2,
+    });
     let mut clone_disks = vec![data::CloneDisk {
         src: util::path_to_string(&src_boot_disk),
         dst: dst_boot_disk.clone(),
         disk_size: node.boot_disk.size,
-        method: node.boot_disk.clone_method.unwrap_or_default(),
+        method,
     }];
     let mut disks: Vec<data::NodeDisk> = vec![];
 
@@ -1710,7 +1716,8 @@ fn vm_disks(
             disk_device: data::DiskDevices::Cdrom,
             driver_name: data::DiskDrivers::Qemu,
             driver_format: data::DiskFormats::Raw,
-            src_file: dst.clone(),
+            source: data::DiskFile::new(dst.clone(), images),
+            backing: None,
             target_dev: data::DiskTargets::target(cdrom_bus, disk_index(&disks)?)?,
             target_bus: cdrom_bus.clone(),
             serial: None,
@@ -1722,7 +1729,8 @@ fn vm_disks(
         disk_device: data::DiskDevices::File,
         driver_name: data::DiskDrivers::Qemu,
         driver_format: data::DiskFormats::Qcow2,
-        src_file: dst_boot_disk,
+        source: data::DiskFile::new(dst_boot_disk, images),
+        backing: boot_backing,
         target_dev: data::DiskTargets::target(hdd_bus, disk_index(&disks)?)?,
         target_bus: hdd_bus.clone(),
         serial: None,
@@ -1735,7 +1743,8 @@ fn vm_disks(
             disk_device: data::DiskDevices::File,
             driver_name: data::DiskDrivers::Qemu,
             driver_format: data::DiskFormats::Raw,
-            src_file: dst.clone(),
+            source: data::DiskFile::new(dst.clone(), images),
+            backing: None,
             target_dev: data::DiskTargets::target(hdd_bus, disk_index(&disks)?)?,
             target_bus: hdd_bus.clone(),
             serial: None,
@@ -1755,7 +1764,8 @@ fn vm_disks(
             disk_device: data::DiskDevices::File,
             driver_name: data::DiskDrivers::Qemu,
             driver_format: data::DiskFormats::Raw,
-            src_file: dst.clone(),
+            source: data::DiskFile::new(dst.clone(), images),
+            backing: None,
             target_dev: data::DiskTargets::target(
                 &data::DiskBuses::Usb,
                 u8::try_from(usb_target_index).context("Too many disks for one node")?,
@@ -4386,7 +4396,8 @@ pub fn generate_unikernel_setup(
             let disk = data::NodeDisk {
                 driver_name: data::DiskDrivers::Qemu,
                 driver_format: data::DiskFormats::Qcow2,
-                src_file: dst_disk,
+                source: data::DiskFile::new(dst_disk, Path::new(images_dir)),
+                backing: None,
                 target_dev: data::DiskTargets::Vda,
                 target_bus: data::DiskBuses::Virtio,
                 disk_device: data::DiskDevices::File,
@@ -5307,6 +5318,86 @@ echo "$*" >> '{}'
         }
     }
 
+    /// The domain XML of an Ubuntu VM in lab `lab1` whose boot disk is cloned by `method`, with
+    /// a CD-ROM copied from the images folder `/images`.
+    fn vm_domain_xml(method: data::DiskImageCloneMethod) -> String {
+        let config = data::NodeConfig::ubuntu_linux();
+        let mut node = topology::NodeExpanded {
+            name: "vm".to_owned(),
+            model_kind: ModelKind::default_for(config.model),
+            ..Default::default()
+        };
+        node.boot_disk.clone_method = Some(method);
+        let media = VmZtpMedia {
+            cdrom: Some((
+                "/images/arista_eos/virtual_machine/aboot_iso/aboot.iso".to_owned(),
+                format!("{SHERPA_STORAGE_POOL_PATH}/vm-lab1.iso"),
+            )),
+            ..VmZtpMedia::default()
+        };
+        let (_, disks) = vm_disks(&node, &config, "/images", "vm-lab1", &media).unwrap();
+        build_domain_template(
+            &node,
+            &config,
+            "lab1",
+            "/usr/bin/qemu-system-x86_64",
+            DomainParts {
+                disks,
+                interfaces: vec![],
+                consoles: ConsoleSockets {
+                    serial: "/opt/sherpa/run/console/lab1/1.serial".to_owned(),
+                    vnc: "/opt/sherpa/run/console/lab1/1.vnc".to_owned(),
+                },
+                management_network: "mgmt".to_owned(),
+                isolated_network: String::new(),
+                reserved_network: String::new(),
+            },
+            VmFirmware::default(),
+            &data::NodeResources {
+                cpu_count: Some(2),
+                memory: Some(2048),
+            },
+        )
+        .unwrap()
+        .render()
+        .unwrap()
+    }
+
+    #[test]
+    fn image_owner_001_a_vms_base_image_is_its_overlays_backing_store_which_libvirt_never_relabels()
+    {
+        let xml = vm_domain_xml(data::DiskImageCloneMethod::Overlay);
+
+        let base = format!(
+            "<source file='/images/ubuntu_linux/virtual_machine/{}/virtioa.qcow2'>\n          \
+             <seclabel model='dac' relabel='no'/>\n        </source>",
+            data::NodeConfig::ubuntu_linux().version
+        );
+        assert!(
+            xml.contains(&format!(
+                "<backingStore type='file'>\n        <format type='qcow2'/>\n        {base}"
+            )),
+            "{xml}"
+        );
+        assert_eq!(xml.matches("relabel='no'").count(), 1, "{xml}");
+        for pool_file in ["vm-lab1-hdd.qcow2", "vm-lab1.iso"] {
+            assert!(
+                xml.contains(&format!(
+                    "<source file='{SHERPA_STORAGE_POOL_PATH}/{pool_file}'/>"
+                )),
+                "{pool_file}: {xml}"
+            );
+        }
+    }
+
+    #[test]
+    fn image_owner_002_a_vm_whose_boot_disk_is_a_full_copy_has_no_backing_store() {
+        let xml = vm_domain_xml(data::DiskImageCloneMethod::Copy);
+
+        assert!(!xml.contains("<backingStore"), "{xml}");
+        assert!(!xml.contains("'/images/"), "{xml}");
+    }
+
     #[test]
     fn test_omarchy_uses_standard_vm_domain() {
         let config = data::NodeConfig::omarchy_linux();
@@ -6208,7 +6299,12 @@ echo "$*" >> '{}'
                 .iter()
                 .any(|disk| disk.dst == pool_config)
         );
-        assert!(result.disks.iter().all(|disk| disk.src_file != pool_config));
+        assert!(
+            result
+                .disks
+                .iter()
+                .all(|disk| disk.source.path != pool_config)
+        );
 
         let domain = build_domain_template(
             &node,

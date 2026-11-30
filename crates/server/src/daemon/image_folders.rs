@@ -175,8 +175,8 @@ fn split_version(
 }
 
 /// Rename `source` onto `destination`, which is never replaced, in `model`'s `kind` folder, made
-/// when missing, then give it and everything under it the image modes, returning whether it
-/// moved.
+/// when missing, then give it and everything under it the image modes and each file in it the
+/// image group, returning whether it moved.
 fn rename_into(
     paths: &ImagePaths,
     model: NodeModel,
@@ -200,14 +200,17 @@ fn rename_into(
     match fs::rename(source, destination) {
         Ok(()) => {
             tracing::info!(from = %source.display(), to = %destination.display(), "Moved an image into its kind folder");
-            match set_image_modes(&paths.images, destination) {
+            match paths
+                .owner()
+                .and_then(|owner| set_image_modes(&paths.images, destination, owner))
+            {
                 Ok(links) => {
                     for link in links {
                         tracing::warn!(path = %link.display(), "A symlink in a moved image folder; its mode is left as it is");
                     }
                 }
                 Err(error) => {
-                    tracing::warn!(path = %destination.display(), error = %format!("{error:#}"), "Cannot set the image modes of the moved image; run `sherpad doctor --images`");
+                    tracing::warn!(path = %destination.display(), error = %format!("{error:#}"), "Cannot set the image modes or group of the moved image; run `sherpad doctor --images`");
                 }
             }
             true
@@ -296,7 +299,7 @@ mod tests {
         let db = runtime.block_on(database(rows));
         capture_log(|| {
             runtime
-                .block_on(move_image_folders(&db, &ImagePaths::at(root)))
+                .block_on(move_image_folders(&db, &ImagePaths::of_process(root)))
                 .unwrap()
         })
     }
@@ -586,7 +589,7 @@ mod tests {
     }
 
     #[test]
-    fn image_kind_folders_011_each_folder_the_move_moves_is_775_and_each_file_in_it_660() {
+    fn image_kind_folders_011_each_folder_the_move_moves_is_775_and_each_file_in_it_640() {
         let images = TempDir::new().unwrap();
         let root = images.path();
         let moved = [
@@ -655,5 +658,25 @@ mod tests {
         assert_eq!(mode(&blank_disk), 0o400);
         assert_eq!(mode(left.parent().unwrap()), 0o755);
         assert_eq!(mode(&left), 0o644);
+    }
+
+    #[test]
+    fn image_kind_folders_013_each_image_file_the_move_moves_has_the_image_group_and_keeps_its_user()
+     {
+        let images = TempDir::new().unwrap();
+        let root = images.path();
+        let file = place(root, "ubuntu_linux/24.04/virtioa.qcow2", "image");
+        let user = fs::metadata(&file).unwrap().uid();
+
+        run_move(
+            root,
+            &[(NodeModel::UbuntuLinux, NodeKind::VirtualMachine, "24.04")],
+        );
+
+        let moved =
+            fs::metadata(root.join("ubuntu_linux/virtual_machine/24.04/virtioa.qcow2")).unwrap();
+        let group = ImagePaths::of_process(root).owner().unwrap().group;
+        assert_eq!(moved.gid(), group.as_raw());
+        assert_eq!(moved.uid(), user);
     }
 }

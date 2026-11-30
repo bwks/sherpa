@@ -3,10 +3,10 @@ use std::fmt;
 use askama::Template;
 
 use shared::data::{
-    BiosTypes, ConnectionTypes, CpuArchitecture, CpuFeature, CpuModels, CpuTopology, DiskBuses,
-    DiskCache, DiskDevices, DiskDrivers, DiskFormats, DiskIo, DiskTargets, Interface,
-    InterfaceType, MachineType, NodeBootDisk, NodeCpu, NodeDisk, NodeInterfaces, NodeNuma,
-    NumaMemoryMode, QemuCommand, UnikernelBootMode, WatchdogAction, cpuset,
+    BiosTypes, ConnectionTypes, CpuArchitecture, CpuFeature, CpuModels, CpuTopology, DiskBacking,
+    DiskBuses, DiskCache, DiskDevices, DiskDrivers, DiskFile, DiskFormats, DiskIo, DiskTargets,
+    Interface, InterfaceType, MachineType, NodeBootDisk, NodeCpu, NodeDisk, NodeInterfaces,
+    NodeNuma, NumaMemoryMode, QemuCommand, UnikernelBootMode, WatchdogAction, cpuset,
 };
 
 use crate::flatcar_sandbox::{SANDBOX_IMAGE_ARCHIVE_SERIAL, SANDBOX_STATUS_CHANNEL};
@@ -221,23 +221,25 @@ impl DomainTuning {
 }
 
 /// A Flatcar VM Sherpa runs for a node, a sandbox or a VM that makes a sandbox's Docker store:
-/// booted through Flatcar's bootloader from `disk`, with its config drive.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// booted through Flatcar's bootloader from `disk`, an overlay on `base`, with its config drive.
+#[derive(Debug, Clone)]
 pub struct FlatcarDomain {
     pub name: String,
     pub memory: u16,
     pub vcpus: u8,
     pub qemu_bin: String,
-    pub disk: String,
-    pub config_drive: String,
+    pub disk: DiskFile,
+    pub base: DiskBacking,
+    pub config_drive: DiskFile,
 }
 
-/// What a sandbox has beyond a Flatcar VM: its Docker disk, its NICs, the management NIC first,
-/// the NIC of its own on the lab's management network, its serial console and status sockets,
-/// and its node's tuning.
+/// What a sandbox has beyond a Flatcar VM: its Docker disk, an overlay on its image's Docker
+/// store, its NICs, the management NIC first, the NIC of its own on the lab's management network,
+/// its serial console and status sockets, and its node's tuning.
 #[derive(Debug)]
 pub struct SandboxDomain {
-    pub docker_disk: String,
+    pub docker_disk: DiskFile,
+    pub docker_store: DiskBacking,
     pub lab_id: String,
     pub management_network: String,
     pub interfaces: Vec<Interface>,
@@ -278,17 +280,17 @@ impl FlatcarDomain {
     #[must_use]
     pub fn store_vm(
         self,
-        docker_disk: String,
-        archive: String,
+        docker_disk: DiskFile,
+        archive: DiskFile,
         status_socket: String,
     ) -> DomainTemplate {
         let mut domain = self.domain(vec![
-            virtio_disk(docker_disk, DiskTargets::Vdb),
+            virtio_disk(docker_disk, None, DiskTargets::Vdb),
             NodeDisk {
                 driver_format: DiskFormats::Raw,
                 serial: Some(SANDBOX_IMAGE_ARCHIVE_SERIAL.to_owned()),
                 read_only: true,
-                ..virtio_disk(archive, DiskTargets::Vdc)
+                ..virtio_disk(archive, None, DiskTargets::Vdc)
             },
         ]);
         domain.channels = vec![Channel::Status(status_socket)];
@@ -298,7 +300,11 @@ impl FlatcarDomain {
     /// The domain of a sandbox.
     #[must_use]
     pub fn sandbox(self, sandbox: SandboxDomain) -> DomainTemplate {
-        let mut domain = self.domain(vec![virtio_disk(sandbox.docker_disk, DiskTargets::Vdb)]);
+        let mut domain = self.domain(vec![virtio_disk(
+            sandbox.docker_disk,
+            Some(sandbox.docker_store),
+            DiskTargets::Vdb,
+        )]);
         domain.lab_id = sandbox.lab_id;
         domain.management_network = sandbox.management_network;
         domain.interfaces = sandbox.interfaces;
@@ -313,13 +319,14 @@ impl FlatcarDomain {
     /// the firmware never tries the config drive: no NICs, console, status channel, VNC, guest
     /// agent, USB controller, `ds=nocloud` sysinfo, video or memory balloon, and no tuning.
     fn domain(self, disks: Vec<NodeDisk>) -> DomainTemplate {
-        let mut all = vec![virtio_disk(self.disk, DiskTargets::Vda)];
+        let mut all = vec![virtio_disk(self.disk, Some(self.base), DiskTargets::Vda)];
         all.extend(disks);
         all.push(NodeDisk {
             disk_device: DiskDevices::Cdrom,
             driver_name: DiskDrivers::Qemu,
             driver_format: DiskFormats::Raw,
-            src_file: self.config_drive,
+            source: self.config_drive,
+            backing: None,
             target_dev: DiskTargets::Sda,
             target_bus: DiskBuses::Sata,
             serial: None,
@@ -365,13 +372,15 @@ impl FlatcarDomain {
     }
 }
 
-/// A QCOW2 disk at `path`, as `target` on the virtio bus.
-fn virtio_disk(path: String, target: DiskTargets) -> NodeDisk {
+/// A QCOW2 disk of `source`, an overlay on `backing` when it has one, as `target` on the virtio
+/// bus.
+fn virtio_disk(source: DiskFile, backing: Option<DiskBacking>, target: DiskTargets) -> NodeDisk {
     NodeDisk {
         disk_device: DiskDevices::File,
         driver_name: DiskDrivers::Qemu,
         driver_format: DiskFormats::Qcow2,
-        src_file: path,
+        source,
+        backing,
         target_dev: target,
         target_bus: DiskBuses::Virtio,
         serial: None,
@@ -484,7 +493,11 @@ mod tests {
         tmpl.disks = vec![NodeDisk {
             driver_name: DiskDrivers::Qemu,
             driver_format: DiskFormats::Qcow2,
-            src_file: "/pool/test-uk-lab1.qcow2".to_string(),
+            source: DiskFile {
+                path: "/pool/test-uk-lab1.qcow2".to_string(),
+                image: false,
+            },
+            backing: None,
             target_dev: DiskTargets::Vda,
             target_bus: DiskBuses::Virtio,
             disk_device: DiskDevices::File,

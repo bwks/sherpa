@@ -14,7 +14,9 @@ use tokio::task;
 use tracing::instrument;
 
 use container::ContainerSpec;
-use shared::data::{DbVmSandbox, Dns, InterfaceType, ModelKind, SherpaNetwork};
+use shared::data::{
+    DbVmSandbox, DiskBacking, DiskFile, DiskFormats, Dns, InterfaceType, ModelKind, SherpaNetwork,
+};
 use shared::konst::SHERPA_STORAGE_POOL_PATH;
 use template::{DomainTuning, FlatcarDomain, SandboxDomain, SandboxGuest, SandboxOwnNic};
 
@@ -29,6 +31,7 @@ use crate::daemon::sandbox_disks::SandboxDiskLocks;
 use crate::konst::SHERPA_MANAGEMENT_NETWORK_NAME;
 use crate::services::console;
 use crate::services::error::{SandboxRefusal, ServiceError};
+use crate::services::image_store::ImagePaths;
 use crate::services::node_resources::domain_name;
 use crate::services::p2p_links::ContainerVeth;
 use crate::services::progress::ProgressSender;
@@ -102,6 +105,19 @@ fn docker_disk_name(device: &str) -> String {
 /// The storage pool volume of sandbox `device`'s config drive.
 fn config_drive_name(device: &str) -> String {
     format!("{device}.iso")
+}
+
+/// The file at `path` a domain disk opens, an image file when it is in the images folder.
+pub(super) fn disk_file(path: &str) -> DiskFile {
+    DiskFile::new(path, &ImagePaths::installed().images)
+}
+
+/// The QCOW2 base at `path` of an overlay disk.
+pub(super) fn qcow2_base(path: &str) -> DiskBacking {
+    DiskBacking {
+        file: disk_file(path),
+        format: DiskFormats::Qcow2,
+    }
 }
 
 /// The domain tuning of sandbox node `node`: what a VM with its CPU, NUMA, boot disk and
@@ -189,11 +205,13 @@ pub(crate) async fn create_sandbox(
         memory: create.memory,
         vcpus: create.vcpus,
         qemu_bin: host.qemu_bin.clone(),
-        disk: disk.clone(),
-        config_drive,
+        disk: disk_file(&disk),
+        base: qcow2_base(&base.disk),
+        config_drive: disk_file(&config_drive),
     }
     .sandbox(SandboxDomain {
-        docker_disk: docker_disk.clone(),
+        docker_disk: disk_file(&docker_disk),
+        docker_store: qcow2_base(&store),
         lab_id: create.lab_id.clone(),
         management_network: format!("{SHERPA_MANAGEMENT_NETWORK_NAME}-{}", create.lab_id),
         interfaces: nics.domain,
@@ -461,6 +479,25 @@ mod tests {
             }
             // Made by root here, the folder would refuse sherpad later; empty, it is made again.
             let _ = fs::remove_dir(SHERPA_SANDBOX_RUN_DIR);
+        }
+    }
+
+    #[test]
+    fn image_owner_003_a_sandboxs_base_image_and_docker_store_are_image_files_and_its_pool_disks_are_not()
+     {
+        let base = "/opt/sherpa/images/flatcar_sandbox/virtual_machine/4757.2.4/virtioa.qcow2";
+        let store = "/opt/sherpa/images/arista_eos/sandbox/4.35.0F/virtiob.qcow2";
+        for path in [base, store] {
+            let backing = qcow2_base(path);
+            assert!(backing.file.image, "{path}");
+            assert_eq!(backing.file.path, path);
+        }
+        for volume in [
+            disk_name("ceos1-abc12345"),
+            docker_disk_name("ceos1-abc12345"),
+            config_drive_name("ceos1-abc12345"),
+        ] {
+            assert!(!disk_file(&pool_path(&volume)).image, "{volume}");
         }
     }
 
