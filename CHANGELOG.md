@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Upgrade notes
+
+- **Run `sudo sherpad doctor --images` once after updating.** Every file under `/opt/sherpa/images` is now owned by `sherpa` with group `kvm`, mode `640`, and QEMU reads images through the `kvm` group: libvirt no longer changes the owner of an image while a VM uses it. The update script adds `libvirt-qemu` and `sherpa` to `kvm` when either is not in it. `doctor --images` gives every image file, including those libvirt left owned by `libvirt-qemu`, back to `sherpa:kvm` and sets the modes. Image files you copy onto the server by hand need the same owner and mode: `sudo install -o sherpa -g kvm -m 640 <file> <path>`, or run `doctor --images` after copying.
+
 ## [0.9.7] - 2026-11-30
 
 ### Features
