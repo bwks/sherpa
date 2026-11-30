@@ -12,6 +12,7 @@
 //! - Arista EOS: starting with a letter or digit (EOS User Manual, "User Security").
 //! - PAN-OS: at most 31 characters (PAN-OS web interface help, Device > Administrators).
 //! - OpenBSD: at most 31 characters (`adduser(8)`).
+//! - NetBSD: at most 16 characters (`useradd(8)`, `LOGIN_NAME_MAX`).
 
 use anyhow::{Result, bail};
 
@@ -36,6 +37,7 @@ fn login_name_rule(model: NodeModel) -> LoginNameRule {
         NodeModel::CiscoNexus9300 => (28, true),
         NodeModel::AristaEos => (SHERPA_MAX_LENGTH, true),
         NodeModel::PaloaltoPanos | NodeModel::OpenBsd => (31, false),
+        NodeModel::NetBsd => (16, false),
         _ => (SHERPA_MAX_LENGTH, false),
     };
     LoginNameRule {
@@ -103,6 +105,7 @@ mod tests {
             (NodeModel::CiscoNexus9300, 28),
             (NodeModel::PaloaltoPanos, 31),
             (NodeModel::OpenBsd, 31),
+            (NodeModel::NetBsd, 16),
             (NodeModel::DevboxWindows, 20),
         ] {
             assert!(

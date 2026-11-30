@@ -212,6 +212,7 @@ Cases 001 to 024 are each the whole config of one model, for a lab with IPv4 onl
 | 016 | Cisco FTDv in a lab without IPv6 has its IPv4 address, mask and gateway, and no IPv6 setting | unit |
 | 017 | A SONiC VM in a lab with IPv6 has its IPv4 and IPv6 management addresses, each with its gateway | unit |
 | 018 | A SONiC VM in a lab without IPv6 has its IPv4 management address alone | unit |
+| 019 | A NetBSD node's `network-config` has no IPv6 address in a lab with IPv6 | unit |
 
 ## `config_name_server`: a generated device config names the lab's boot server as its name server
 

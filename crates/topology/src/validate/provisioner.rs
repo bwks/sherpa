@@ -78,6 +78,7 @@ fn runs_ssh_provisioner(model: NodeModel) -> bool {
             | NodeModel::UbuntuLinux
             | NodeModel::FreeBsd
             | NodeModel::OpenBsd
+            | NodeModel::NetBsd
     )
 }
 
@@ -325,6 +326,7 @@ mod tests {
             "ubuntu_linux",
             "free_bsd",
             "open_bsd",
+            "net_bsd",
         ] {
             validate_provisioners(&manifest(model, &provisioner)).unwrap();
         }

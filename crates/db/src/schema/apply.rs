@@ -513,7 +513,12 @@ mod tests {
     fn models_before_the_ztp_setting() -> Vec<NodeModel> {
         NodeModel::to_vec()
             .into_iter()
-            .filter(|model| !matches!(model, NodeModel::CiscoIol | NodeModel::CiscoIoll2))
+            .filter(|model| {
+                !matches!(
+                    model,
+                    NodeModel::CiscoIol | NodeModel::CiscoIoll2 | NodeModel::NetBsd
+                )
+            })
             .collect()
     }
 

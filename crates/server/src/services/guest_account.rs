@@ -13,6 +13,7 @@ use ssh_key::{Algorithm, PublicKey};
 use tracing::instrument;
 
 use db::DevicePassword;
+use shared::auth::password::argon2id_hash;
 use shared::data::{DbUser, NodeConfig, NodeKind, NodeModel, OwnerSshKey, OwnerUser, Ztp};
 use shared::konst::{NODE_CLOUD_INIT_SUDO_RULE, RESERVED_USERNAMES};
 use shared::util::{
@@ -91,6 +92,7 @@ pub(crate) enum KeyFormat {
 pub(crate) enum PasswordForm {
     Plain,
     Hashed(CryptHash),
+    Argon2id,
 }
 
 /// Whether a node's ZTP adds the owner's account. Every method does, on every model that takes
@@ -312,6 +314,7 @@ pub(crate) fn device_password(password: &DevicePassword, form: PasswordForm) -> 
     match form {
         PasswordForm::Plain => Ok(password.expose().to_owned()),
         PasswordForm::Hashed(algorithm) => crypt_hash(password.expose(), algorithm),
+        PasswordForm::Argon2id => argon2id_hash(password.expose()),
     }
 }
 
@@ -523,37 +526,36 @@ pub(crate) fn nixos_cloud_init_user(account: &GuestAccount) -> Result<CloudInitU
     })
 }
 
-/// The owner's account on FreeBSD and OpenBSD, which keeps their native tools: `sh` as the
-/// shell and `wheel`, with `doas` on OpenBSD. The OS picks the home, which is under `/usr/home`
-/// on FreeBSD. OpenBSD's crypt(3) takes only bcrypt hashes, so there cloud-init gets the device
-/// password itself and hashes it on the node; FreeBSD takes the SHA-512-crypt hash.
-///
-/// # Errors
-///
-/// - As [`cloud_init_user`]
-///
+/// The owner's cloud-init account on FreeBSD, OpenBSD and NetBSD, in each OS's own shell, admin
+/// group, home and password form.
 #[instrument(level = "debug", skip(account))]
 pub(crate) fn bsd_cloud_init_user(
     account: &GuestAccount,
     model: NodeModel,
 ) -> Result<CloudInitUser> {
-    let user = CloudInitUser {
+    let password = &account.device_password;
+    let (plain_text_passwd, hashed_passwd) = match model {
+        NodeModel::OpenBsd => (Some(device_password(password, PasswordForm::Plain)?), None),
+        NodeModel::NetBsd => (
+            None,
+            Some(device_password(password, PasswordForm::Argon2id)?),
+        ),
+        _ => (
+            None,
+            Some(device_password(
+                password,
+                PasswordForm::Hashed(CryptHash::Sha512),
+            )?),
+        ),
+    };
+    Ok(CloudInitUser {
         homedir: None,
         groups: vec!["wheel".to_owned()],
         shell: "/bin/sh".to_owned(),
+        plain_text_passwd,
+        hashed_passwd,
         ..cloud_init_user(account)?
-    };
-    if model == NodeModel::OpenBsd {
-        return Ok(CloudInitUser {
-            plain_text_passwd: Some(device_password(
-                &account.device_password,
-                PasswordForm::Plain,
-            )?),
-            hashed_passwd: None,
-            ..user
-        });
-    }
-    Ok(user)
+    })
 }
 
 /// The owner's account on Windows: a local administrator with the device password, which
@@ -625,6 +627,7 @@ pub(crate) mod tests {
     use db::SecretKey;
     use jiff::Timestamp;
     use sha_crypt::{PasswordVerifier, ShaCrypt};
+    use shared::auth::password::verify_password;
     use shared::data::{ModelKind, RecordId};
     use shared::konst::{ADMIN_USERNAME, SHERPA_USERNAME};
     use template::{CloudInitConfig, IgnitionConfig};
@@ -913,13 +916,14 @@ pub(crate) mod tests {
 
     fn bsd_has_sh_wheel_and_the_os_home() {
         let account = account_of(&owner("alice", vec![KEY.to_owned()])).unwrap();
-        let user = bsd_cloud_init_user(&account, NodeModel::FreeBsd).unwrap();
-        assert_eq!(user.name, "alice");
-        assert_eq!(user.shell, "/bin/sh");
-        assert_eq!(user.groups, vec!["wheel"]);
-        assert_eq!(user.ssh_authorized_keys, vec![KEY]);
-        // FreeBSD homes are under /usr/home, so the OS picks the home.
-        assert_eq!(user.homedir, None);
+        for model in [NodeModel::FreeBsd, NodeModel::OpenBsd, NodeModel::NetBsd] {
+            let user = bsd_cloud_init_user(&account, model).unwrap();
+            assert_eq!(user.name, "alice", "{model}");
+            assert_eq!(user.shell, "/bin/sh", "{model}");
+            assert_eq!(user.groups, vec!["wheel"], "{model}");
+            assert_eq!(user.ssh_authorized_keys, vec![KEY], "{model}");
+            assert_eq!(user.homedir, None, "{model}");
+        }
     }
 
     fn ignition_has_native_fields_and_dedicated_sudoers() {
@@ -1020,6 +1024,17 @@ pub(crate) mod tests {
         assert_eq!(freebsd.plain_text_passwd, None);
     }
 
+    fn netbsd_takes_an_argon2id_hash() {
+        let user = bsd_cloud_init_user(&account(&[KEY]), NodeModel::NetBsd).unwrap();
+        let hash = user.hashed_passwd.as_deref().unwrap();
+        assert!(hash.starts_with("$argon2id$"), "{hash}");
+        assert!(!hash.contains(DEVICE_PASSWORD));
+        assert!(verify_password(DEVICE_PASSWORD, hash).unwrap());
+        assert!(!verify_password("Granite-Owl43!", hash).unwrap());
+        assert_eq!(user.plain_text_passwd, None);
+        assert!(!user.lock_passwd);
+    }
+
     fn generated_node_configs_hold_the_password_as_their_model_takes_it() {
         let (json, config) = node_ops_tests::flatcar_ignition_config();
         assert_hash_only(
@@ -1031,6 +1046,10 @@ pub(crate) mod tests {
             if model == NodeModel::WindowsServer {
                 // cloudbase-init takes the password itself.
                 assert_eq!(user["passwd"], DEVICE_PASSWORD, "{model}");
+            } else if model == NodeModel::NetBsd {
+                let hash = user["hashed_passwd"].as_str().unwrap();
+                assert!(verify_password(DEVICE_PASSWORD, hash).unwrap(), "{hash}");
+                assert!(!user_data.contains(DEVICE_PASSWORD), "{user_data}");
             } else {
                 assert_hash_only(user["hashed_passwd"].as_str().unwrap(), &user_data);
             }
@@ -1043,6 +1062,7 @@ pub(crate) mod tests {
         crypt_hashes_verify_against_the_password_only();
         cloud_init_and_ignition_hold_a_hash_that_verifies();
         windows_takes_the_password_itself_and_openbsd_hashes_it_on_the_node();
+        netbsd_takes_an_argon2id_hash();
         generated_node_configs_hold_the_password_as_their_model_takes_it();
     }
 
@@ -1088,7 +1108,7 @@ pub(crate) mod tests {
         // Alpine's sshd has no PAM and refuses locked (`!`) accounts, even for key logins.
         assert!(!alpine_cloud_init_user(&account).unwrap().lock_passwd);
         // OpenSSH refuses locked accounts on FreeBSD, even for key logins.
-        for model in [NodeModel::FreeBsd, NodeModel::OpenBsd] {
+        for model in [NodeModel::FreeBsd, NodeModel::OpenBsd, NodeModel::NetBsd] {
             assert!(!bsd_cloud_init_user(&account, model).unwrap().lock_passwd);
         }
     }
