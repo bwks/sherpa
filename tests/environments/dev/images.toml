@@ -114,6 +114,11 @@ version = "20251215"
 source = "flatcar_linux/virtual_machine/20251215/virtioa.qcow2"
 
 [[images]]
+model = "flatcar_sandbox"
+version = "4757.2.4"
+source = "flatcar_sandbox/virtual_machine/4757.2.4/virtioa.qcow2"
+
+[[images]]
 model = "free_bsd"
 version = "14.2"
 source = "free_bsd/virtual_machine/14.2/virtioa.qcow2"
