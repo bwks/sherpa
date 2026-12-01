@@ -1,10 +1,13 @@
 #!/bin/bash
 #
-# Builds the Sherpa dev server: toolchains, the sherpa and sherpa-docs checkouts, and a Sherpa
-# server installed with the checkout's own installer. Runs as the node's login user, the account
-# of the Sherpa user who owns the lab, through the SSH
-# provisioner; safe to run again with `sherpa provision`. Both dev servers, dev01 and dev02, the
-# nodes of lab sherpa-dev, run every step.
+# Builds a node of lab sherpa-dev in one of two roles, from SHERPA_DEV_ROLE in its
+# provision/<node>.env:
+#   server      a Sherpa dev server (dev01, dev02): toolchains, the sherpa and sherpa-docs
+#               checkouts, and a Sherpa server installed with the checkout's own installer;
+#   controller  the controller node (ctl01), where the bus and the host agent run: pass-cli,
+#               Docker, Claude Code, the sherpa checkout and agent-bus built from it.
+# Runs as the node's login user, the account of the Sherpa user who owns the lab, through the SSH
+# provisioner; safe to run again with `sherpa provision`.
 
 set -euo pipefail
 
@@ -24,17 +27,36 @@ CLI_CA_CERT="${HOME}/.sherpa/config/server.crt"
 ACCOUNT_ENV="${HOME}/.env.d/sherpa-account.env"
 SHERPA_ACCOUNT="dev"
 SERVER_IP=""
+ROLE="${SHERPA_DEV_ROLE:?set by provision/<node>.env}"
 # Each dev server's lab management ranges, from its own provision/<node>.env, apart from the
 # host's defaults (172.31.0.0/16, fd00:b00b::/48) and from each other's, so no two overlap on
-# the host or on a tailnet. `init` writes them only with a new config.
-MANAGEMENT_PREFIX_IPV4="${SHERPA_MANAGEMENT_PREFIX_IPV4:?set by provision/<node>.env}"
-MANAGEMENT_PREFIX_IPV6="${SHERPA_MANAGEMENT_PREFIX_IPV6:?set by provision/<node>.env}"
+# the host or on a tailnet. `init` writes them only with a new config. Set in main for a server.
+MANAGEMENT_PREFIX_IPV4=""
+MANAGEMENT_PREFIX_IPV6=""
 SHERPA_CONFIG="${SHERPA_BASE}/config/sherpa.toml"
-# System libraries and compilers. Developer tools come from mise, set in provision/mise.toml.
-APT_PACKAGES=(
+# System libraries and compilers. Developer tools come from mise, set in provision/mise.toml for
+# a server and provision/ctl01/mise.toml for the controller.
+SERVER_APT_PACKAGES=(
     build-essential pkg-config libvirt-dev clang llvm libelf-dev
     git jq rsync curl
 )
+# The controller builds only agent-bus, and runs the bus container on Ubuntu's Docker.
+CONTROLLER_APT_PACKAGES=(
+    build-essential pkg-config clang cmake
+    git jq rsync curl docker.io
+)
+APT_PACKAGES=()
+# The controller node's SSH key, copied by the provisioner from the lab directory, where
+# tests/environments/dev/lab.sh makes it. Every server trusts the public key, so the controller
+# starts guest agents over SSH; only the controller has the private key.
+CONTROLLER_KEY_PUB="${HOME}/.ssh/ctl01_ed25519.pub"
+CONTROLLER_SSH_CONFIG="${HOME}/.ssh/config"
+# The lab's dev servers, by the names the lab DNS answers. Their host keys change when they are
+# rebuilt, so the controller accepts a new server's key and refuses a changed one.
+CONTROLLER_SSH_HOSTS="dev*"
+AGENT_BUS_BIN="${HOME}/.local/bin/agent-bus"
+PASS_CLI="${HOME}/.local/bin/pass-cli"
+PASS_CLI_INSTALLER="https://proton.me/download/pass-cli/install.sh"
 # Claude Code plugins for the guest agents, at a pinned commit. The marketplace is a local clone:
 # a marketplace source can name a branch or a tag but not a commit, and this repository has no
 # tags. Claude Code loads the plugin in place from the clone.
@@ -144,6 +166,16 @@ clone_repos() {
     done
 }
 
+# git on the controller authenticates through `gh auth git-credential` too, with whatever GH_TOKEN
+# pass-cli gives the command: the controller keeps no GitHub token on disk, so a git command
+# outside `pass-cli run` reaches only public repositories. Its commit identity is the user's to set.
+setup_git_controller() {
+    git config --global credential.https://github.com.helper ''
+    git config --global --add credential.https://github.com.helper '!gh auth git-credential'
+    git config --global init.defaultBranch main
+    git config --global pull.ff only
+}
+
 # The sherpa checkout's pre-commit hook and the tools it runs: the hook from .githooks, and the
 # tools in the checkout's mise.toml, which clone_repos trusts, such as rusty-lints. Neither
 # changes the checkout's files or branch, so running it again leaves the work in it as it is.
@@ -154,6 +186,89 @@ setup_sherpa_checkout() {
         cd "${SHERPA_CHECKOUT}"
         retry env -u RUSTC_WRAPPER "${MISE}" install --yes
     )
+}
+
+# The controller's checkout: the pre-commit hook, and of the checkout's tools only rusty-lints,
+# which the hook runs. The controller builds agent-bus and nothing that needs the others.
+setup_controller_checkout() {
+    log "Enabling the pre-commit hook and installing rusty-lints in the sherpa checkout"
+    git -C "${SHERPA_CHECKOUT}" config core.hooksPath .githooks
+    (
+        cd "${SHERPA_CHECKOUT}"
+        retry "${MISE}" install --yes github:bwks/rusty-lints
+    )
+}
+
+# Proton Pass's CLI, which holds the controller's secrets, in ~/.local/bin, installed once with
+# Proton's installer. The user logs it in with a personal access token; see README.md.
+install_pass_cli() {
+    if [ -x "${PASS_CLI}" ]; then
+        log "pass-cli already installed"
+        return 0
+    fi
+    log "Installing pass-cli"
+    local installer
+    installer="$(mktemp)"
+    curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 -o "${installer}" "${PASS_CLI_INSTALLER}"
+    PROTON_PASS_CLI_INSTALL_DIR="$(dirname "${PASS_CLI}")" bash "${installer}"
+    rm -f "${installer}"
+}
+
+# agent-bus, with the record, built from the checkout as it is, into ~/.local/bin. Running it
+# again builds what the checkout holds then: pull it first to update agent-bus.
+build_agent_bus() {
+    log "Building agent-bus"
+    (
+        cd "${SHERPA_CHECKOUT}"
+        cargo build --release --quiet -p agent-bus
+        install -D -m 755 target/release/agent-bus "${AGENT_BUS_BIN}"
+    )
+}
+
+# The controller reaches the dev servers by name, with the key the provisioner copied in, and
+# trusts each server's host key from its first connection on. A rebuilt server has a new host
+# key, which ssh refuses until its old one is removed with `ssh-keygen -R <node>`.
+configure_controller_ssh() {
+    if [ ! -f "${HOME}/.ssh/id_ed25519" ] || [ ! -f "${HOME}/.ssh/id_ed25519.pub" ]; then
+        echo "${HOME}/.ssh/id_ed25519 is missing: bring the lab up with tests/environments/dev/lab.sh, which makes the controller's key" >&2
+        exit 1
+    fi
+    chmod 600 "${HOME}/.ssh/id_ed25519"
+    local host_line="Host ${CONTROLLER_SSH_HOSTS}"
+    touch "${CONTROLLER_SSH_CONFIG}"
+    chmod 600 "${CONTROLLER_SSH_CONFIG}"
+    if ! grep -qxF "${host_line}" "${CONTROLLER_SSH_CONFIG}"; then
+        log "Accepting new host keys for ${CONTROLLER_SSH_HOSTS}"
+        printf '%s\n    StrictHostKeyChecking accept-new\n' "${host_line}" >> "${CONTROLLER_SSH_CONFIG}"
+    fi
+}
+
+# Claude Code on the controller signs in with CLAUDE_CODE_OAUTH_TOKEN, which `mise run claude`
+# loads through pass-cli, so it skips the first-run login.
+configure_claude_onboarding() {
+    local state="${HOME}/.claude.json"
+    if [ ! -f "${state}" ]; then
+        echo '{}' > "${state}"
+    fi
+    jq '.hasCompletedOnboarding = true' "${state}" > "${state}.tmp"
+    mv "${state}.tmp" "${state}"
+}
+
+# Lets the controller log in, so it can start this server's guest agent: adds the controller's
+# public key, which the provisioner copied in, to the login's authorized_keys.
+trust_controller_key() {
+    if [ ! -f "${CONTROLLER_KEY_PUB}" ]; then
+        echo "${CONTROLLER_KEY_PUB} is missing: bring the lab up with tests/environments/dev/lab.sh, which makes the controller's key" >&2
+        exit 1
+    fi
+    local key authorized="${HOME}/.ssh/authorized_keys"
+    key="$(cat "${CONTROLLER_KEY_PUB}")"
+    touch "${authorized}"
+    chmod 600 "${authorized}"
+    if ! grep -qxF "${key}" "${authorized}"; then
+        log "Trusting the controller's SSH key"
+        echo "${key}" >> "${authorized}"
+    fi
 }
 
 # Zensical for building sherpa-docs (`zensical build`, `zensical serve`), as a uv tool in
@@ -418,6 +533,21 @@ EOF
 
 main() {
     check_login
+    case "${ROLE}" in
+        server) server_main ;;
+        controller) controller_main ;;
+        *)
+            echo "SHERPA_DEV_ROLE is ${ROLE}: give server or controller" >&2
+            exit 1
+            ;;
+    esac
+}
+
+server_main() {
+    MANAGEMENT_PREFIX_IPV4="${SHERPA_MANAGEMENT_PREFIX_IPV4:?set by provision/<node>.env}"
+    MANAGEMENT_PREFIX_IPV6="${SHERPA_MANAGEMENT_PREFIX_IPV6:?set by provision/<node>.env}"
+    APT_PACKAGES=("${SERVER_APT_PACKAGES[@]}")
+    trust_controller_key
     apt_install
     install_tools
     setup_git
@@ -436,6 +566,24 @@ main() {
     login_sherpa_client
     allow_lab_jump
     log "Done. Logged in to the Sherpa server on ${SERVER_IP} as ${SHERPA_ACCOUNT}"
+}
+
+controller_main() {
+    APT_PACKAGES=("${CONTROLLER_APT_PACKAGES[@]}")
+    REPOS=(bwks/sherpa)
+    LOGIN_GROUPS=(docker)
+    configure_controller_ssh
+    apt_install
+    install_tools
+    setup_git_controller
+    clone_repos
+    setup_controller_checkout
+    install_pass_cli
+    build_agent_bus
+    configure_claude_attribution
+    configure_claude_onboarding
+    join_login_groups
+    log "Done. agent-bus is ${AGENT_BUS_BIN}; log pass-cli in to start the bus (see README.md)"
 }
 
 main "$@"

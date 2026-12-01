@@ -1,0 +1,51 @@
+# Tools and agent-bus tasks for the controller node, ctl01. The provisioner copies this to
+# ~/.config/mise/config.toml in the guest; compilers and Docker come from apt.
+#
+# Every task that needs a secret loads it with `pass-cli run` from the references in
+# ~/.config/mise/sherpa.env and ~/.config/mise/claude.env, into the environment of the one command
+# it starts. Nothing secret is on disk. The bus runs as the host: AGENT_BUS_SEED is the host's
+# seed, AGENT_BUS_HOST_SEED in the secret store.
+
+[settings]
+# Follow the repository's rust-toolchain.toml: stable at the root.
+idiomatic_version_file_enable_tools = ["rust"]
+
+[tools]
+rust = { version = "stable", profile = "minimal", components = "rustfmt,clippy" }
+gh = "latest"
+shellcheck = "latest"
+claude = "latest"
+"github:nats-io/natscli" = "0.5.1"
+
+[tasks.claude]
+description = "Claude Code, signed in with CLAUDE_CODE_OAUTH_TOKEN from the secret store"
+raw = true
+# Masking passes the output through pass-cli; without it Claude Code keeps the terminal.
+run = "pass-cli run --no-masking --env-file ~/.config/mise/claude.env -- claude"
+
+[tasks."agent-bus:start"]
+description = "Start the bus on this node's management address"
+run = '''
+pass-cli run --env-file ~/.config/mise/sherpa.env -- bash -c 'export AGENT_BUS_SEED="$AGENT_BUS_HOST_SEED"; unset AGENT_BUS_HOST_SEED GH_TOKEN GH_TOKEN_RO; exec agent-bus bus start --listen "$1" --agents ~/.config/agent-bus/agents.toml' agent-bus "$(ip -4 -json route get 1.1.1.1 | jq -r '.[0].prefsrc')"
+'''
+
+[tasks."agent-bus:stop"]
+description = "Stop the bus; its stored messages are kept"
+run = "agent-bus bus stop"
+
+[tasks."agent-bus:agent"]
+description = "Enroll a dev server's guest agent and start it over SSH"
+usage = '''
+arg "<node>" help="The dev server, by the name the lab DNS answers"
+arg "[agent]" help="The agent's name. Default: the node's"
+'''
+run = '''
+pass-cli run --env-file ~/.config/mise/claude.env -- pass-cli run --env-file ~/.config/mise/sherpa.env -- bash -c 'export AGENT_BUS_SEED="$AGENT_BUS_HOST_SEED"; unset AGENT_BUS_HOST_SEED GH_TOKEN_RO; exec ~/code/rust/sherpa/dev/agent-bus/start-agent.sh "$@"' agent-bus "$usage_node" ${usage_agent:+"$usage_agent"}
+'''
+
+[tasks."agent-bus:host"]
+description = "Run an agent-bus command as the host, such as send, listen host, agents or show"
+usage = 'arg "<args>..." var=#true'
+run = '''
+pass-cli run --env-file ~/.config/mise/sherpa.env -- bash -c 'export AGENT_BUS_SEED="$AGENT_BUS_HOST_SEED"; unset AGENT_BUS_HOST_SEED GH_TOKEN_RO; exec agent-bus "$@"' agent-bus {{arg(name="args", var=true)}}
+'''

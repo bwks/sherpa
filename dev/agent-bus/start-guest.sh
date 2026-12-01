@@ -2,7 +2,7 @@
 # Start this guest's agent-bus agent on the Claude subscription. Run it in the guest with, on
 # stdin: the token from `claude setup-token` on one line, the GitHub write token on the next (an
 # empty line for none), the agent's NKey seed on the next, then the bus's CA certificate (PEM) to
-# the end. On the host, dev/agent-bus/start-agent.sh runs it with all four, the seed straight from
+# the end. On the controller node, dev/agent-bus/start-agent.sh runs it with all four, the seed straight from
 # `agent-bus enroll`.
 #
 # No secret is exported, a command-line argument or written to disk. The three secrets are read
@@ -15,8 +15,8 @@
 # ~/.env.d/github.env. Without a write token the agent runs, and its --github tasks fail. The CA
 # certificate is not secret: it is kept as bus-ca.pem in the guest's agent-bus state directory
 # and given to the agent as AGENT_BUS_CA, the only CA it trusts.
-# The bus runs on the host at the guest's default gateway, the lab's management bridge. A guest
-# in another lab than the bus's sets AGENT_BUS_URL to where the bus listens.
+# start-agent.sh sets AGENT_BUS_URL to where the bus listens; without it the bus is taken to be
+# at the guest's default gateway.
 #
 #   start-guest.sh [name]      # name defaults to dev
 #
@@ -38,11 +38,11 @@ if [ -z "${CLAUDE_TOKEN}" ] || [ -z "${SEED}" ]; then
     exit 2
 fi
 if [[ "${GITHUB_WRITE_TOKEN}" == SU* ]]; then
-    echo "The second line on stdin is an NKey seed, not a GitHub token: start the agent with an agent-bus-start-agent of this version" >&2
+    echo "The second line on stdin is an NKey seed, not a GitHub token: start the agent with a start-agent.sh of this version" >&2
     exit 2
 fi
 if [[ "${CA_PEM}" != "-----BEGIN CERTIFICATE-----"*"-----END CERTIFICATE-----" ]]; then
-    echo "No CA certificate after the seed on stdin: start the agent with an agent-bus-start-agent of this version" >&2
+    echo "No CA certificate after the seed on stdin: start the agent with a start-agent.sh of this version" >&2
     exit 2
 fi
 # The subscription, never API billing.
