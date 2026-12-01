@@ -35,7 +35,7 @@ APT_PACKAGES=(
     build-essential pkg-config libvirt-dev clang llvm libelf-dev
     git jq rsync curl
 )
-# Claude Code plugins for the guest agents, at a pinned commit. The marketplace is a local clone:
+# Claude Code plugins, at a pinned commit. The marketplace is a local clone:
 # a marketplace source can name a branch or a tag but not a commit, and this repository has no
 # tags. Claude Code loads the plugin in place from the clone.
 CLAUDE_PLUGIN_REPO="https://github.com/morganlinton/BeautifulRust.git"
@@ -104,8 +104,7 @@ install_tools() {
 # git authenticates through `gh auth git-credential`, which takes GH_TOKEN from the environment
 # of each git command. GH_TOKEN here, and in ~/.env.d/github.env, is the read-only token
 # (provision/github.env fills it from GH_TOKEN_RO on the host): fetches and clones work, a push
-# is refused by GitHub. A push works only in an agent-bus --github task, whose Claude Code has the
-# write token as GH_TOKEN, sent by the host for that agent and held in its memory, never on disk.
+# is refused by GitHub.
 setup_git() {
     if [ -z "${GH_TOKEN:-}" ]; then
         echo "GH_TOKEN is not set; bring the lab up with GH_TOKEN_RO (the read-only token) in your environment" >&2

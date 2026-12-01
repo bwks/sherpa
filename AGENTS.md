@@ -28,7 +28,6 @@ You are working on a Rust application that manages virtual machines, containers,
 
 ## Pull Requests
 - Docs-only pull requests (every changed path is a `*.md` file or under `docs/` or `tests/specs/`) skip the build jobs automatically, so commits never carry `[skip ci]`.
-- Every pull request description ends with a `## Generation` section. See "Pull request Generation section" in `docs/architecture/AGENT_BUS.md`.
 
 ## Dependencies
 - Sherpa has one version, `[workspace.package] version` in the root `Cargo.toml`. Every
@@ -45,9 +44,6 @@ You are working on a Rust application that manages virtual machines, containers,
 - Functional boundaries are separated into crates, found in the `crates/` directory.
 
 ### Crates Purpose
-agent-bus:
-- Message bus 0between the host agent and agents in lab guests. See `docs/architecture/AGENT_BUS.md`.
-
 client:
 - Client binary CLI tool for interacting with the Sherpa Server. This is installed on user machines.
 

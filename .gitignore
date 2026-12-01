@@ -16,7 +16,6 @@ dev.sh
 *.sql
 !lab.sql
 !/crates/db/sql/**/*.sql
-!/crates/agent-bus/sql/**/*.sql
 .idea/
 .opencode/
 srl-config.json

@@ -2,14 +2,13 @@
 
 Two long-lived, identical Sherpa servers for development, the two nodes `dev01` and `dev02` of
 one lab, `sherpa-dev`, built by the host's Sherpa from this directory. Each is a full Sherpa
-server, with `sherpad`, Docker and libvirt, toolchains and checkouts, and runs one guest agent on
-the [agent bus](../../../docs/architecture/AGENT_BUS.md), named as its node. Any task can go to
+server, with `sherpad`, Docker and libvirt, toolchains and checkouts. Any work can go to
 either. Unlike the other environments they are not disposable: Sherpa is developed, installed and
 tested inside them with root, without `sudo` on the host.
 
 | | dev01 | dev02 |
 |---|---|---|
-| Node and guest agent | `dev01` | `dev02` |
+| Node | `dev01` | `dev02` |
 | NUMA node | 1 | 0 |
 | vCPUs on host CPUs | sibling pairs 10/26 to 15/31 | sibling pairs 2/18 to 7/23 |
 | QEMU and disk I/O threads | 9/25 | 1/17 |
@@ -35,8 +34,8 @@ Each node's login is the account of the host Sherpa user who brings the lab up (
 with that user's SSH keys and device password, and not `sherpa`. Its name is
 that Sherpa user's name: nothing in the repository names it. It has passwordless `sudo` and is in
 the `sherpa`, `docker`, `libvirt` and `kvm` groups, so the integration tests and the lab tooling
-run as it. Sherpa's SSH config for the lab, `sherpa ssh`, the SSH provisioner, the agent-bus
-tasks and `seed-images.sh` all follow it.
+run as it. Sherpa's SSH config for the lab, `sherpa ssh`, the SSH provisioner and
+`seed-images.sh` all follow it.
 
 `sherpa` in the guest is the server's service account, as on any Sherpa install: a system uid,
 shell `nologin`, no home, no `sudo` and no SSH key. It owns `/opt/sherpa` and runs `sherpad`.
@@ -54,8 +53,7 @@ anything.
 The host has 32 threads in two NUMA nodes: node 0 is CPUs 0–7 and 16–23, node 1 is CPUs 8–15
 and 24–31, where CPU `n` and `n + 16` are the two threads of one core. Each dev server takes one
 NUMA node: 12 vCPUs on six whole cores, and one more core for QEMU's emulator and disk I/O threads.
-The node's first core stays with the host, for `sherpad`, libvirt, Docker, the bus container and
-the host agent. The two nodes never share a core, a cache or a memory controller.
+The node's first core stays with the host, for `sherpad`, libvirt and Docker. The two nodes never share a core, a cache or a memory controller.
 
 Memory prefers the VM's own node (`numa.memory_mode = "preferred"`) and falls back to the other
 node when it is full, rather than the host OOM killer ending the VM (#514), at the cost of slower
@@ -75,8 +73,8 @@ It is safe to run again with `sherpa provision`. It:
 3. installs [mise](https://mise.jdx.dev) and the tools in `provision/mise.toml`, which the
    provisioner copies to `~/.config/mise/config.toml`: Rust stable with `rustfmt`, `clippy` and
    `llvm-tools`, nightly with `rust-src`, `bpf-linker` 0.10.2 for the eBPF program (0.12 needs a
-   system LLVM that Ubuntu 24.04 does not ship), `gh`, `shellcheck`, `bats`, `uv`, `sccache`,
-   Claude Code and the `nats` CLI. mise follows the repository's `rust-toolchain.toml` files, and
+   system LLVM that Ubuntu 24.04 does not ship), `gh`, `shellcheck`, `bats`, `uv`, `sccache`
+   and Claude Code. mise follows the repository's `rust-toolchain.toml` files, and
    login shells put its tools on the `PATH`;
 4. sets up git to authenticate with `GH_TOKEN` (the read-only token) through `gh`, committing as
    the token's GitHub account with its no-reply address;
@@ -90,8 +88,7 @@ It is safe to run again with `sherpa provision`. It:
    on the `PATH`, at the version in sherpa-docs' `requirements.txt`, so `zensical build` and
    `zensical serve` work in `~/code/rust/sherpa-docs`;
 8. installs the [beautiful-rust](https://github.com/morganlinton/BeautifulRust) Claude Code
-   plugin (the `rust-best-practices`, `rust-review` and `rust-port` skills) for the guest
-   agents, from a clone pinned to one commit in `~/.local/share/claude-marketplaces/`;
+   plugin (the `rust-best-practices`, `rust-review` and `rust-port` skills), from a clone pinned to one commit in `~/.local/share/claude-marketplaces/`;
 9. before the server is installed, while `/opt/sherpa` does not exist, deletes the first-boot
    `sherpa` account (uid 1000) that a guest built by an older Sherpa has, with its home and its
    line in `/etc/sudoers.d/90-cloud-init-users`, checking the changed file with `visudo` before it
@@ -127,18 +124,13 @@ it changes the node if a variable they name is not set.
 
 - `provision/github.env`: `GH_TOKEN=${GH_TOKEN_RO}`, the read-only GitHub token, for git and `gh`.
   It is the only GitHub token on the guest's disk. It can read issues, pull requests, checks and
-  CI logs, and clone and fetch; GitHub refuses it a push or any other write.
+  CI logs, and clone and fetch; GitHub refuses it a push or any other write, so a push from the
+  guest fails.
 
   Make it a fine-grained personal access token for the account the guests commit as, with access
   to `bwks/sherpa` and `bwks/sherpa-docs` and these repository permissions, all read-only:
   Contents, Issues, Pull requests, Actions, Commit statuses and Metadata. Store it in the secret
   store as `GH_TOKEN_RO`.
-
-  The write token, `GH_TOKEN` in the secret store, never goes to the guest's disk. The host sends
-  it to the guest agent each time `agent-bus:agent` starts it, and the agent uses it only for
-  `--github` tasks and, after their runs, to update the pull requests' Generation section (see "GitHub tokens" in the
-  [agent bus document](../../../docs/architecture/AGENT_BUS.md#github-tokens)). Pushing from a
-  shell in the guest therefore fails: commit there, and push from a `--github` task.
 - `provision/sccache.env`: `RUSTC_WRAPPER=sccache`, and `SCCACHE_REDIS_ENDPOINT` and
   `SCCACHE_REDIS_PASSWORD` from your environment. Rust builds in the guest keep their compiled
   crates in the host's build cache, the Redis server that
@@ -284,9 +276,8 @@ passwordless `sudo`. The tools from mise are on the `PATH` of login shells, so r
 through one: `ssh -F .sherpa/ssh/direct_config dev01 'bash -lc "cargo --version"'`.
 
 - **Code:** the checkouts are `~/code/rust/sherpa` and `~/code/rust/sherpa-docs`. They are the
-  only working copies: commit and push from there. Git authenticates through `gh` with
-  `GH_TOKEN`, which is read-only in a login shell; a push needs the write token (see
-  [Secrets](#secrets)).
+  only working copies: commit there. Git authenticates through `gh` with `GH_TOKEN`, the
+  read-only token, so GitHub refuses a push from the guest (see [Secrets](#secrets)).
 - **Build and install:** install a debug build. `dev/rebuild` builds the eBPF program, the
   Tailwind CSS and the workspace in debug mode, installs `sherpad` and `sherpa` in
   `/opt/sherpa/bin` and restarts `sherpad`:
@@ -314,42 +305,7 @@ through one: `ssh -F .sherpa/ssh/direct_config dev01 'bash -lc "cargo --version"
 Nested lab VMs run slower in the guest than on the host, so run the final check on the host
 before a release.
 
-## Guest agents
-
-Each dev server runs one guest agent, named as its node: `dev01` on `dev01` and `dev02` on
-`dev02`. With the bus running, start or restart one from the host with the `agent-bus:agent`
-task described in "Operating it" in the
-[agent bus document](../../../docs/architecture/AGENT_BUS.md#operating-it), giving the lab
-directory and the node; the agent's name, an optional third argument, defaults to the node's:
-
-```
-mise run agent-bus:agent ~/labs/sherpa-dev dev01
-mise run agent-bus:agent ~/labs/sherpa-dev dev02
-```
-
-Give the lab directory as an absolute path, since mise may run the task from another directory.
-The task enrolls the agent with a fresh key, refusing any previous one, and pipes the key, the
-Claude token, the GitHub write token and the bus's CA certificate over the lab's SSH config into
-`dev/agent-bus/start-guest.sh` in the guest, with `AGENT_BUS_URL` set to the URL in the host's
-`bus.toml`. The script pipes the key and both tokens on to the agent's stdin: the agent holds them
-in memory, never in its environment. No key is made or stored by hand, and neither agent is listed
-in the agents file. The agent is built from the guest's own checkout, so a change to the agent or
-to `start-guest.sh` reaches a guest when its checkout is pulled and its agent started again. The
-agent's log is `~/agent-bus-<agent>.log` in the guest. To retire one, stop its agent and run
-`agent-bus unenroll <agent>` on the host with the host's seed, which also deletes its inbox.
-Starting a node under a new name stops the agent of its old name, as one agent runs per
-checkout; the steps for a rename, and what happens to the old name's history, are under
-"Renaming a guest agent" in the
-[agent bus document](../../../docs/architecture/AGENT_BUS.md#operating-it).
-
-### Reaching the bus
-
-The bus is started with `--lab` on this lab and listens on one address: the lab's management
-gateway (`ipv4_gateway` in `.sherpa/lab-info.toml`), the host's address on the lab's bridge.
-Both nodes are on that management network, so the gateway is each guest's default gateway and
-both agents reach the bus there. The address changes only when the lab is brought up again;
-then run `bus start` and start both agents again. `sherpa redeploy` keeps the lab and its
-bridge, so the address stays.
+## Lab management ranges
 
 Each dev server has its own lab management ranges, in its `provision/<node>.env`, which the setup
 script passes to `sherpad init`:
@@ -361,16 +317,16 @@ script passes to `sherpad init`:
 
 They are apart from the host's defaults, `172.31.0.0/16` and `fd00:b00b::/48`, and from each
 other. A lab inside a dev server with the defaults could be given the same subnet as
-`sherpa-dev` on the host, putting the bus address on a bridge inside that dev server; its agent
-would then reach its own bridge, get "connection refused" and stop. Separate ranges per server
-also let a tailnet auto-approve each server's lab routes without overlap. `init` writes the
-prefixes only with a new config, so the setup script fails when an existing config has others:
-destroy that server's labs, set `management_prefix_ipv4` and `management_prefix_ipv6` in
-`/opt/sherpa/config/sherpa.toml`, and restart `sherpad`.
+`sherpa-dev` on the host, and the dev server would then route that subnet to its own bridge
+instead of the host's. Separate ranges per server also let a tailnet auto-approve each server's
+lab routes without overlap. `init` writes the prefixes only with a new config, so the setup
+script fails when an existing config has others: destroy that server's labs, set
+`management_prefix_ipv4` and `management_prefix_ipv6` in `/opt/sherpa/config/sherpa.toml`, and
+restart `sherpad`.
 
 ## Tearing down
 
-`sherpa destroy` takes both nodes down: push any work from both guests first, since destroying
+`sherpa destroy` takes both nodes down: copy any work out of both guests first, since destroying
 the lab deletes their checkouts. Then, in the lab directory:
 
 ```
@@ -390,13 +346,13 @@ refuses to run there (`sherpa provision` stops at step 1).
 
 Rebuild one node with `sherpa redeploy -n dev02` (or `dev01`) in the lab directory: it destroys
 that node and recreates it with a new disk, runs its provisioners again, and leaves the other
-node, the lab and the bus address as they are, so the other guest keeps working. `sherpa destroy`
-and `sherpa up` rebuild both, and move the bus address.
+node and the lab as they are, so the other guest keeps working. `sherpa destroy` and
+`sherpa up` rebuild both.
 
 Rebuilding a node deletes its disk. Copy out first what is worth keeping:
 
-- unpushed commits and uncommitted work in both checkouts: push them, or copy patches out;
-- the guest agent's `~/.claude` (memory and session history). Claude Code names its project
+- unpushed commits and uncommitted work in both checkouts: copy patches out;
+- `~/.claude` (memory and session history). Claude Code names its project
   folders from the checkout's path, so the memory goes back under
   `~/.claude/projects/-home-<login>-code-rust-sherpa` in the new guest;
 - `~/.env.d/`: the files setup and the provisioner write there are made again, so only copy
@@ -405,9 +361,7 @@ Rebuilding a node deletes its disk. Copy out first what is worth keeping:
 - scratch work in the home directory.
 
 Then redeploy the node, or bring the lab up as in [Bringing the lab up](#bringing-the-lab-up),
-write the direct config again, [seed the images](#seeding-images) of each rebuilt node and start
-its guest agent. When the whole lab is rebuilt, the bus address moves: run `bus start` and start
-both agents again (see [Reaching the bus](#reaching-the-bus)).
+write the direct config again, and [seed the images](#seeding-images) of each rebuilt node.
 
 ## Another dev server
 
@@ -415,5 +369,4 @@ This host has no cores left for a third dev server of this size: each NUMA node 
 the host keeps one core per node. A third means smaller servers, sharing cores on purpose, or
 another host; decide that first. A third is another `[[nodes]]` entry in `manifest.toml`, a
 copy of one of the two with its own name and its own CPU, NUMA and disk I/O pinning (`cpu`,
-`numa`, `boot_disk`), and its memory should fit on the NUMA node it prefers. Its agent takes
-the node's name.
+`numa`, `boot_disk`), and its memory should fit on the NUMA node it prefers.

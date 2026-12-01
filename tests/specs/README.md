@@ -90,7 +90,6 @@ A bug fix starts with a test that fails on the bug, as a case of the behaviour t
 
 These test the test tooling or the build, not Sherpa. They prove no case, carry no case ID, and the name check skips them:
 
-- `crates/agent-bus`, the message bus between the host agent and the agents in lab guests.
 - `crates/db/build`: the build script's count of a query file's parameters (`placeholders.rs`).
 - `crates/server/src/log_capture.rs`: the helper other tests read log lines with.
 - The `--self-test` of the `dev/check-*.sh` scripts, which check the code rules.

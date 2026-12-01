@@ -2,9 +2,9 @@
 
 Sherpa's records live in an embedded [Turso](https://github.com/tursodatabase/turso) database
 inside `sherpad`, in SQLite's file format, all of it in `crates/db`. `turso` is pinned to an exact
-pre-1.0 version with default features off, as they install mimalloc as the global allocator; the
-`agent-bus` tool shares only the pin. Outside the crate, records are `shared::data` types. The behaviour is in `tests/specs/install-and-update.md`
-(`schema_migration`, `database_key`, `database_backup`, `upgraded_records`).
+pre-1.0 version with default features off, as they install mimalloc as the global allocator.
+Outside the crate, records are `shared::data` types. The behaviour is in
+`tests/specs/install-and-update.md` (`schema_migration`, `database_key`, `database_backup`, `upgraded_records`).
 
 ## The `Database` handle
 
