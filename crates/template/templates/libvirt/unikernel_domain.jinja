@@ -61,7 +61,7 @@
     {% for disk in disks %}
     <disk type='file' device='disk'>
       <driver name='{{ disk.driver_name }}' type='{{ disk.driver_format }}'/>
-      {%- include "libvirt/disk_source.jinja" %}
+      {% include "libvirt/disk_source.jinja" %}
       <target dev='{{ disk.target_dev }}' bus='{{ disk.target_bus }}'/>
     </disk>
     {% endfor %}

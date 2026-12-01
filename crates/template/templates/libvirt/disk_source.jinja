@@ -1,4 +1,3 @@
-{# The disk's <source> and, when it has one, its <backingStore>. #}
       <source file='{{ disk.source.path }}'>
         {%- if !disk.source.relabel %}
         <seclabel model='dac' relabel='no'/>
