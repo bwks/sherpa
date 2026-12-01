@@ -18,10 +18,14 @@ claude = "latest"
 "github:nats-io/natscli" = "0.5.1"
 
 [tasks.claude]
-description = "Claude Code, signed in with CLAUDE_CODE_OAUTH_TOKEN from the secret store"
+description = "Claude Code, signed in with CLAUDE_CODE_OAUTH_TOKEN and with the GitHub tokens, from the secret store"
 raw = true
-# Masking passes the output through pass-cli; without it Claude Code keeps the terminal.
-run = "pass-cli run --no-masking --env-file ~/.config/mise/claude.env -- claude"
+# Masking passes the output through pass-cli; without it Claude Code keeps the terminal. The
+# session gets GH_TOKEN, GH_TOKEN_RO and GH_HOST for gh and git, and not the host's bus seed,
+# which the agent-bus tasks load themselves.
+run = '''
+pass-cli run --no-masking --env-file ~/.config/mise/claude.env -- pass-cli run --no-masking --env-file ~/.config/mise/sherpa.env -- bash -c 'unset AGENT_BUS_HOST_SEED; exec claude "$@"' claude
+'''
 
 [tasks."agent-bus:start"]
 description = "Start the bus on this node's management address"

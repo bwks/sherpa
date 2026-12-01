@@ -829,7 +829,10 @@ tasks (`tests/environments/dev/provision/ctl01-mise.toml`) load the host's seed,
 and the GitHub write token (`GH_TOKEN`) from the secret store into the one command that needs
 them, through `pass-cli run`, so no secret is typed, written down or on the controller's disk;
 record commands need `GH_TOKEN` to write Generation sections. The host agent, Claude Code on the
-controller, gets only the Claude token, the same way. The store also holds `GH_TOKEN_RO`, which
+controller, gets the Claude token and the GitHub tokens (`GH_TOKEN`, `GH_TOKEN_RO`, `GH_HOST`)
+the same way, but not the host's seed, so it does the host's GitHub work: merges, branch deletes
+and releases. It commits as the user, whose name and email come from a gitignored env file the
+user fills on the host before the lab comes up. The store also holds `GH_TOKEN_RO`, which
 provisioning writes to each guest (`tests/environments/dev/README.md`). The controller reaches
 each guest over SSH by its name in the lab's DNS, with a key of its own that every guest trusts.
 

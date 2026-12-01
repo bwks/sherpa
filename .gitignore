@@ -39,6 +39,7 @@ vault-*.toml
 keycloak-*.toml
 *.env
 !tests/environments/*/provision/*.env
+tests/environments/dev/provision/ctl01-git.env
 manifest*.toml*
 !dev/integration-test/manifest.toml
 !tests/environments/*/manifest.toml

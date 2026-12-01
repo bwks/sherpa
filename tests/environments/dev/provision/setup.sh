@@ -63,6 +63,10 @@ PASS_CLI_INSTALLER="https://proton.me/download/pass-cli/install.sh"
 CLAUDE_PLUGIN_REPO="https://github.com/morganlinton/BeautifulRust.git"
 CLAUDE_PLUGIN_COMMIT="edd3e86087eda07983251056508fe3b8856d85d7"
 CLAUDE_PLUGIN_DIR="${HOME}/.local/share/claude-marketplaces/BeautifulRust"
+# The placeholders in provision/ctl01-git.env.example, which the controller refuses as its
+# commit identity.
+GIT_EXAMPLE_NAME="Your Name"
+GIT_EXAMPLE_EMAIL="you@example.com"
 
 log() {
     echo "==> $*"
@@ -168,8 +172,12 @@ clone_repos() {
 
 # git on the controller authenticates through `gh auth git-credential` too, with whatever GH_TOKEN
 # pass-cli gives the command: the controller keeps no GitHub token on disk, so a git command
-# outside `pass-cli run` reaches only public repositories. Its commit identity is the user's to set.
+# outside `pass-cli run` reaches only public repositories. It commits as the user, with the name
+# and email in provision/ctl01-git.env, which the user fills from its .example and which is not in
+# the repository; check_git_identity checks them first.
 setup_git_controller() {
+    git config --global user.name "${GIT_USER_NAME}"
+    git config --global user.email "${GIT_USER_EMAIL}"
     git config --global credential.https://github.com.helper ''
     git config --global --add credential.https://github.com.helper '!gh auth git-credential'
     git config --global init.defaultBranch main
@@ -197,6 +205,19 @@ setup_controller_checkout() {
         cd "${SHERPA_CHECKOUT}"
         retry "${MISE}" install --yes github:bwks/rusty-lints
     )
+}
+
+# Stops before any change unless provision/ctl01-git.env gave the controller's commit identity,
+# GIT_USER_NAME and GIT_USER_EMAIL, other than the placeholders of its .example.
+check_git_identity() {
+    if [ -z "${GIT_USER_NAME:-}" ] || [ -z "${GIT_USER_EMAIL:-}" ]; then
+        echo "GIT_USER_NAME and GIT_USER_EMAIL must be set in provision/ctl01-git.env, ctl01's commit identity; copy it from provision/ctl01-git.env.example (see README.md)" >&2
+        exit 1
+    fi
+    if [ "${GIT_USER_NAME}" = "${GIT_EXAMPLE_NAME}" ] || [ "${GIT_USER_EMAIL}" = "${GIT_EXAMPLE_EMAIL}" ]; then
+        echo "provision/ctl01-git.env still has the example's name or email: set your own" >&2
+        exit 1
+    fi
 }
 
 # Proton Pass's CLI, which holds the controller's secrets, in ~/.local/bin, installed once with
@@ -572,6 +593,7 @@ controller_main() {
     APT_PACKAGES=("${CONTROLLER_APT_PACKAGES[@]}")
     REPOS=(bwks/sherpa)
     LOGIN_GROUPS=(docker)
+    check_git_identity
     configure_controller_ssh
     apt_install
     install_tools

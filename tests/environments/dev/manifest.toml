@@ -5,7 +5,8 @@ ready_timeout = 600
 
 # Two identical dev servers, dev01 and dev02, which differ only in the node name, the NUMA node
 # and the CPU pins, and the controller node ctl01, where the bus and the host agent run. Bring the
-# lab up with lab.sh, which makes ctl01's SSH key, ctl01_ed25519, in the lab directory first.
+# lab up with lab.sh, which makes ctl01's SSH key, ctl01_ed25519, in the lab directory first,
+# and checks for provision/ctl01-git.env, ctl01's commit identity, which is not in the repository.
 # See README.md.
 [[nodes]]
 name = "dev01"
@@ -112,7 +113,7 @@ size = 60
 
 [[nodes.provisioners]]
 type = "ssh"
-env_files = ["provision/ctl01.env"]
+env_files = ["provision/ctl01.env", "provision/ctl01-git.env"]
 scripts = ["provision/setup.sh"]
 
 [[nodes.provisioners.files]]

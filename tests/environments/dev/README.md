@@ -141,7 +141,9 @@ needs it (see [Secrets on ctl01](#secrets-on-ctl01)).
 
 In the `controller` role, `provision/setup.sh`:
 
-1. stops before any change when the login is `sherpa` or `dev`, as on a dev server;
+1. stops before any change when the login is `sherpa` or `dev`, as on a dev server, or when
+   `GIT_USER_NAME` or `GIT_USER_EMAIL` from `provision/ctl01-git.env` is unset, empty or still
+   the example's placeholder (see [Commit identity on ctl01](#commit-identity-on-ctl01));
 2. checks that the provisioner copied the controller key to `~/.ssh/id_ed25519`, and adds a
    `Host dev*` block with `StrictHostKeyChecking accept-new` to `~/.ssh/config`, so `ctl01`
    trusts a dev server's host key from its first connection (see
@@ -150,9 +152,9 @@ In the `controller` role, `provision/setup.sh`:
    Ubuntu's Docker (`docker.io`) with apt;
 4. installs mise and the tools in `provision/ctl01-mise.toml`, which the provisioner copies to
    `~/.config/mise/config.toml`: Rust stable, `gh`, `shellcheck`, Claude Code and the `nats` CLI;
-5. points git at `gh auth git-credential`, which authenticates with whatever `GH_TOKEN` pass-cli
-   gives the command. No GitHub token is on `ctl01`'s disk; set the commit identity
-   (`git config --global user.name` and `user.email`) by hand if you commit there;
+5. sets `git config --global user.name` and `user.email` from `GIT_USER_NAME` and
+   `GIT_USER_EMAIL`, and points git at `gh auth git-credential`, which authenticates with
+   whatever `GH_TOKEN` pass-cli gives the command. No GitHub token is on `ctl01`'s disk;
 6. clones `bwks/sherpa` into `~/code/rust/sherpa`, or only fetches when it exists, sets
    `core.hooksPath` to `.githooks` and installs `rusty-lints` from the checkout's `mise.toml`, the
    pre-commit hook's one tool;
@@ -167,6 +169,29 @@ In the `controller` role, `provision/setup.sh`:
 
 The provisioner also copies `provision/ctl01-sherpa.env` and `provision/ctl01-claude.env` to
 `~/.config/mise/`. They hold pass-cli references (`pass://<vault>/<item>/<field>`), not secrets.
+
+### Commit identity on ctl01
+
+Commits on `ctl01` are the user's, so the user's name and email are in a file of their own, not
+in the repository: `provision/ctl01-git.env`, which git ignores. Make it on the host before the
+first `up`, from the example beside it:
+
+```
+cp <repo>/tests/environments/dev/provision/ctl01-git.env.example <repo>/tests/environments/dev/provision/ctl01-git.env
+```
+
+and set its two variables:
+
+| Variable | Sets |
+|---|---|
+| `GIT_USER_NAME` | `git config --global user.name` |
+| `GIT_USER_EMAIL` | `git config --global user.email` |
+
+The manifest names it as one of `ctl01`'s env files, so the CLI copies it to `~/.env.d/` on
+`ctl01` and provisioning reads it from there. [`lab.sh`](lab.sh) refuses `up`, `redeploy` and
+`provision` while it is missing, and provisioning stops before any change while either variable
+is empty or still the example's placeholder. Edit the file and run `sherpa provision -n ctl01`
+through `lab.sh` to change the identity.
 
 ### Controller SSH key
 
@@ -194,7 +219,7 @@ bus needs:
 
 | Vault | Item | Fields |
 |---|---|---|
-| `sherpa` | `github` | `GH_TOKEN`, `GH_TOKEN_RO` |
+| `sherpa` | `github` | `GH_TOKEN`, `GH_TOKEN_RO`, `GH_HOST` |
 | `sherpa` | `agent-bus` | `AGENT_BUS_HOST_SEED` |
 | `API` | `claude` | `CLAUDE_CODE_OAUTH_TOKEN` |
 
@@ -233,12 +258,20 @@ cd ~/code/rust/sherpa
 mise run claude
 ```
 
-The task runs `pass-cli run --no-masking --env-file ~/.config/mise/claude.env -- claude`, without
-pass-cli's masking of secrets in the output, so Claude Code keeps the terminal. pass-cli resolves
-`CLAUDE_CODE_OAUTH_TOKEN` from `API/claude` into the environment of that one Claude Code
-process, and it is never written to disk, a profile or a login shell's environment. Arguments
-after `--` go to `claude`, such as `mise run claude -- --resume`. Claude Code gets no GitHub
-token and no bus seed: the `agent-bus:*` tasks load those themselves.
+The task runs `claude` under two `pass-cli run --no-masking` commands, one with
+`~/.config/mise/claude.env` and one with `~/.config/mise/sherpa.env`, without pass-cli's masking
+of secrets in the output, so Claude Code keeps the terminal. pass-cli resolves
+`CLAUDE_CODE_OAUTH_TOKEN` from `API/claude`, and `GH_TOKEN`, `GH_TOKEN_RO` and `GH_HOST` from
+`sherpa/github`, into the environment of that one Claude Code process; none of them is written
+to disk, a profile or a login shell's environment. Arguments after `--` go to `claude`, such as
+`mise run claude -- --resume`.
+
+The session has the GitHub write token as `GH_TOKEN`, so `gh` works in it (`gh auth status`),
+and git pushes through `gh auth git-credential`: Claude Code on `ctl01` does the host's GitHub
+work, such as merges, branch deletes and releases. Its commits carry the identity from
+`provision/ctl01-git.env` (see [Commit identity on ctl01](#commit-identity-on-ctl01)). It gets
+no bus seed: the task drops `AGENT_BUS_HOST_SEED`, and the `agent-bus:*` tasks load it
+themselves.
 
 ### Tasks on ctl01
 
@@ -252,7 +285,7 @@ command under `pass-cli run`, and those that act as the host set
 | `agent-bus:stop` | `agent-bus bus stop` |
 | `agent-bus:agent <node> [agent]` | `dev/agent-bus/start-agent.sh` from the checkout, with the Claude token, the GitHub write token and the host's seed |
 | `agent-bus:host -- <args>` | any `agent-bus` command as the host, with the GitHub write token: `send`, `listen host`, `agents`, `show` |
-| `claude` | Claude Code, see [above](#claude-code-on-ctl01) |
+| `claude` | Claude Code with the Claude token and the GitHub tokens, see [above](#claude-code-on-ctl01) |
 
 ## Secrets
 
@@ -308,11 +341,16 @@ cd ~/labs/sherpa-dev
 ln -s <repo>/tests/environments/dev/manifest.toml manifest.toml
 ln -s <repo>/tests/environments/dev/provision provision
 sherpa server user device-password
+cp <repo>/tests/environments/dev/provision/ctl01-git.env.example <repo>/tests/environments/dev/provision/ctl01-git.env
 <repo>/tests/environments/dev/lab.sh ~/labs/sherpa-dev up
 ```
 
+Fill in `provision/ctl01-git.env` before `up` (see
+[Commit identity on ctl01](#commit-identity-on-ctl01)).
+
 [`lab.sh`](lab.sh) makes `ctl01`'s SSH key in the lab directory when it is missing (see
-[Controller SSH key](#controller-ssh-key)), then runs the `sherpa` command it is given in the lab
+[Controller SSH key](#controller-ssh-key)), refuses `up`, `redeploy` and `provision` while
+`provision/ctl01-git.env` is missing, then runs the `sherpa` command it is given in the lab
 directory. Run `sherpa redeploy` and `sherpa provision` through it too, as they copy the key; a
 host task that brings the lab up calls it.
 
