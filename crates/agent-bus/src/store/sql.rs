@@ -48,6 +48,7 @@ pub const FIND_HOST_USAGE: &str = include_str!("../../sql/queries/find_host_usag
 pub const UPSERT_HOST_USAGE: &str = include_str!("../../sql/queries/upsert_host_usage.sql");
 pub const INSERT_HOST_SPAN: &str = include_str!("../../sql/queries/insert_host_span.sql");
 pub const END_HOST_SPAN: &str = include_str!("../../sql/queries/end_host_span.sql");
+pub const OPEN_HOST_SPANS: &str = include_str!("../../sql/queries/open_host_spans.sql");
 pub const UNPRICED_HOST_USAGE: &str = include_str!("../../sql/queries/unpriced_host_usage.sql");
 pub const PRICE_HOST_USAGE: &str = include_str!("../../sql/queries/price_host_usage.sql");
 pub const HOST_FOCUS: &str = include_str!("../../sql/queries/host_focus.sql");
@@ -111,6 +112,7 @@ pub const QUERIES: &[(&str, &str)] = &[
     ("upsert_host_usage.sql", UPSERT_HOST_USAGE),
     ("insert_host_span.sql", INSERT_HOST_SPAN),
     ("end_host_span.sql", END_HOST_SPAN),
+    ("open_host_spans.sql", OPEN_HOST_SPANS),
     ("unpriced_host_usage.sql", UNPRICED_HOST_USAGE),
     ("price_host_usage.sql", PRICE_HOST_USAGE),
     ("host_focus.sql", HOST_FOCUS),

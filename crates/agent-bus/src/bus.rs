@@ -745,7 +745,7 @@ mod tests {
     use crate::files::{millis, now_ms};
     use crate::guest::run::heartbeat;
     use crate::keys::{NewKey, generate};
-    use crate::listen::{Journal, serve};
+    use crate::listen::{Journal, StopAfter, serve};
     use crate::message::{Kind, Message, Usage};
     use crate::status::{Heartbeat, Observed, Online, Row, Running, STALE, Status, row};
 
@@ -1338,9 +1338,17 @@ mod tests {
         let listener = {
             let channel = Channel::connect(&bus.endpoint(), &host.seed).await?;
             let journal = Journal::new(path.clone());
-            tokio::spawn(
-                async move { serve(&channel, "host", journal, None, &mut io::sink()).await },
-            )
+            tokio::spawn(async move {
+                serve(
+                    &channel,
+                    "host",
+                    journal,
+                    None,
+                    StopAfter::Never,
+                    &mut io::sink(),
+                )
+                .await
+            })
         };
         for n in 0..3 {
             let mut reply = message("dev", "host", &format!("journal {n}"));
@@ -1403,6 +1411,7 @@ mod tests {
                 "host",
                 Journal::new(path.clone()),
                 Some(Duration::from_hours(1)),
+                StopAfter::Never,
                 &mut printed,
             ),
         )
@@ -2220,6 +2229,7 @@ role = "host"
                 "host",
                 Journal::new(path.clone()),
                 None,
+                StopAfter::Never,
                 &mut Gone,
             ),
         )
@@ -2246,7 +2256,7 @@ role = "host"
         let mut printed = Vec::new();
         let caught = timeout(Duration::from_secs(45), async {
             tokio::select! {
-                served = serve(&next, "host", Journal::new(path.clone()), None, &mut printed) => {
+                served = serve(&next, "host", Journal::new(path.clone()), None, StopAfter::Never, &mut printed) => {
                     bail!("the next listener stopped: {served:?}")
                 }
                 () = async {

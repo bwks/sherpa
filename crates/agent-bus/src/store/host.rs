@@ -22,9 +22,9 @@ use crate::store::cells::{Cells, boolean, integer, optional_integer, optional_te
 use crate::store::sql::{
     ATTRIBUTE_HOST_USAGE, END_HOST_SPAN, FIND_HOST_USAGE, FIND_TRANSCRIPT, HOST_FOCUS, HOST_META,
     HOST_RESPONSES, HOST_SPANS, HOST_TASK_MESSAGES, HOST_TOTALS, HOST_TRANSCRIPTS, HOST_USAGE_ROWS,
-    INSERT_HOST_FOCUS, INSERT_HOST_SPAN, PRICE_HOST_USAGE, REASSIGN_HOST_USAGE, RESCAN_TRANSCRIPTS,
-    SET_HOST_META, SUBAGENT_STARTS, TASK_WAITS, UNPINNED_HOST_USAGE, UNPRICED_HOST_USAGE,
-    UPSERT_HOST_USAGE, UPSERT_TRANSCRIPT,
+    INSERT_HOST_FOCUS, INSERT_HOST_SPAN, OPEN_HOST_SPANS, PRICE_HOST_USAGE, REASSIGN_HOST_USAGE,
+    RESCAN_TRANSCRIPTS, SET_HOST_META, SUBAGENT_STARTS, TASK_WAITS, UNPINNED_HOST_USAGE,
+    UNPRICED_HOST_USAGE, UPSERT_HOST_USAGE, UPSERT_TRANSCRIPT,
 };
 use crate::timing::{
     Call, Class, Open, Prompt, Response as TimedResponse, Segment, Timeline, Times, open_stretches,
@@ -448,6 +448,27 @@ pub async fn end_call(conn: &Connection, id: &str, at_ms: u64) -> Result<()> {
     .await
     .context("Unable to record a tool result")?;
     Ok(())
+}
+
+/// The IDs of tool-call spans in `session` that have not yet received a result, oldest first.
+///
+/// # Errors
+///
+/// Fails when the query fails.
+pub async fn open_calls(conn: &Connection, session: &str) -> Result<Vec<String>> {
+    let mut rows = conn
+        .query(OPEN_HOST_SPANS, vec![Value::Text(session.to_owned())])
+        .await
+        .context("Unable to read open tool calls")?;
+    let mut ids = Vec::new();
+    while let Some(row) = rows
+        .next()
+        .await
+        .context("Unable to read open tool calls")?
+    {
+        ids.push(Cells::new(&row).text("id")?);
+    }
+    Ok(ids)
 }
 
 /// Price every response without a cost that has a rate now. Returns how many were priced.

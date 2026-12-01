@@ -20,13 +20,32 @@ use tracing::instrument;
 use crate::channel::{Channel, Endpoint};
 use crate::error::AgentBusError;
 use crate::files::{JsonLines, millis, now_ms, standard_state_dir};
-use crate::message::{Message, check_agent_name};
+use crate::message::{Kind, Message, check_agent_name};
+
+/// When `listen` stops reading from the bus.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StopAfter {
+    Never,
+    First,
+    Outcome,
+}
 
 /// One line of the journal.
 #[derive(Debug, Serialize, Deserialize)]
 struct Entry {
     at_ms: u64,
     message: Message,
+}
+
+impl StopAfter {
+    /// Whether `kind` ends the listener after it has been journaled, printed and acknowledged.
+    pub fn reached(self, kind: Kind) -> bool {
+        match self {
+            Self::Never => false,
+            Self::First => true,
+            Self::Outcome => kind != Kind::Progress,
+        }
+    }
 }
 
 /// The messages a listener received, in the order it received them.
@@ -142,10 +161,11 @@ pub fn parse_since(text: &str) -> Result<Duration> {
     Ok(Duration::from_secs(total))
 }
 
-/// Print each message sent to `agent` as one JSON line, until the bus closes. Each is kept in
-/// the journal first, then printed, then acknowledged. With `since`, the journal's entries from
-/// that long ago are printed first. Stderr gets one line once the bus has taken the listener's
-/// pull, and one for each pull the bus refuses or leaves unanswered.
+/// Print each message sent to `agent` as one JSON line, until `stop` is reached or the bus
+/// closes. Each is kept in the journal first, then printed, then acknowledged. With `since`, the
+/// journal's entries from that long ago are printed first without counting toward `stop`. Stderr
+/// gets one line once the bus has taken the listener's pull, and one for each pull the bus refuses
+/// or leaves unanswered.
 ///
 /// # Errors
 ///
@@ -157,10 +177,11 @@ pub async fn listen(
     seed: &str,
     agent: &str,
     since: Option<Duration>,
+    stop: StopAfter,
 ) -> Result<()> {
     let journal = Journal::standard(agent)?;
     let channel = Channel::connect(server, seed).await?;
-    serve(&channel, agent, journal, since, &mut io::stdout()).await
+    serve(&channel, agent, journal, since, stop, &mut io::stdout()).await
 }
 
 /// `listen`, on `channel`, keeping `journal` and printing to `out`.
@@ -174,6 +195,7 @@ pub async fn serve(
     agent: &str,
     mut journal: Journal,
     since: Option<Duration>,
+    stop: StopAfter,
     out: &mut impl Write,
 ) -> Result<()> {
     let mut inbox = channel.inbox(agent, io::stderr()).await?;
@@ -192,8 +214,12 @@ pub async fn serve(
         }
     }
     while let Some(delivery) = inbox.next().await? {
+        let kind = delivery.message.kind;
         relay(&mut journal, &delivery.message, out, now_ms())?;
         delivery.ack().await?;
+        if stop.reached(kind) {
+            break;
+        }
     }
     Ok(())
 }
@@ -370,6 +396,29 @@ mod tests {
     #[test]
     fn the_journal_is_named_after_a_valid_agent() {
         assert!(Journal::standard("../etc").is_err());
+    }
+
+    #[test]
+    fn stop_after_matches_expected_message_kinds() {
+        for kind in [
+            Kind::Progress,
+            Kind::Question,
+            Kind::Completed,
+            Kind::Failed,
+            Kind::Canceled,
+        ] {
+            assert!(!StopAfter::Never.reached(kind), "{kind:?}");
+            assert!(StopAfter::First.reached(kind), "{kind:?}");
+        }
+        assert!(!StopAfter::Outcome.reached(Kind::Progress));
+        for kind in [
+            Kind::Question,
+            Kind::Completed,
+            Kind::Failed,
+            Kind::Canceled,
+        ] {
+            assert!(StopAfter::Outcome.reached(kind), "{kind:?}");
+        }
     }
 
     #[test]

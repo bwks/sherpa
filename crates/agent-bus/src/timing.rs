@@ -51,14 +51,22 @@ const EXCLUDED: &[(&[&str], Option<&str>)] = &[
     (&["gh", "pr", "checks"], Some("--watch")),
 ];
 /// Tools that only wait for something else: not counted.
-const EXCLUDED_TOOLS: &[&str] = &["Monitor", "TaskOutput", "BashOutput"];
+const EXCLUDED_TOOLS: &[&str] = &[
+    "Monitor",
+    "TaskOutput",
+    "BashOutput",
+    "wait",
+    "wait_5_seconds",
+    "schedule",
+];
 /// Words in front of a command that run it: skipped before matching. `timeout` also takes its
 /// options and duration.
 const WRAPPERS: &[&str] = &["sudo", "time", "env", "exec", "nice", "command"];
 /// Shells that run a script given as their first argument, or a command after `-c`.
 const SHELLS: &[&str] = &["bash", "sh"];
-/// The tool that runs shell commands.
+/// The tools that run shell commands, and the input field holding the command string.
 const BASH_TOOL: &str = "Bash";
+const RUN_COMMAND_TOOL: &str = "run_command";
 /// Characters that end one part of a shell command, outside quotes.
 const PART_ENDS: &[char] = &[';', '&', '|', '(', ')', '\n', '`'];
 /// The most of one gap between the host's last output and the user's next prompt counted as
@@ -267,13 +275,27 @@ pub fn classify(name: &str, input: &Value) -> Class {
     if EXCLUDED_TOOLS.contains(&name) {
         return Class::Excluded;
     }
-    if name != BASH_TOOL {
-        return Class::Work;
-    }
-    let Some(command) = input["command"].as_str() else {
+    let command = match name {
+        BASH_TOOL => input["command"].as_str().map(str::to_owned),
+        RUN_COMMAND_TOOL => input["CommandLine"].as_str().map(unquote_json_string),
+        _ => None,
+    };
+    let Some(command) = command else {
         return Class::Work;
     };
-    classify_command(command)
+    classify_command(&command)
+}
+
+/// Unwrap a JSON-quoted string value (as Antigravity transcripts encode tool arguments), leaving
+/// plain strings unchanged.
+fn unquote_json_string(raw: &str) -> String {
+    if raw.starts_with('"')
+        && raw.ends_with('"')
+        && let Ok(decoded) = serde_json::from_str::<String>(raw)
+    {
+        return decoded;
+    }
+    raw.to_owned()
 }
 
 /// What a Bash `command` is: testing when any part builds or tests, else an excluded wait when
@@ -728,9 +750,38 @@ mod tests {
             assert_eq!(bash(command), Class::Excluded, "{command}");
         }
         assert_eq!(bash("sleep 5; cargo test"), Class::Testing);
-        for tool in ["Monitor", "TaskOutput", "BashOutput"] {
+        for tool in [
+            "Monitor",
+            "TaskOutput",
+            "BashOutput",
+            "wait",
+            "wait_5_seconds",
+            "schedule",
+        ] {
             assert_eq!(classify(tool, &json!({})), Class::Excluded, "{tool}");
         }
+        assert_eq!(
+            classify(
+                "run_command",
+                &json!({ "CommandLine": "cargo test -p agent-bus" })
+            ),
+            Class::Testing
+        );
+        assert_eq!(
+            classify(
+                "run_command",
+                &json!({ "CommandLine": r#""cargo test -p agent-bus""# })
+            ),
+            Class::Testing
+        );
+        assert_eq!(
+            classify("run_command", &json!({ "CommandLine": r#""sleep 30""# })),
+            Class::Excluded
+        );
+        assert_eq!(
+            classify("run_command", &json!({ "CommandLine": r#""git status""# })),
+            Class::Work
+        );
     }
 
     #[test]

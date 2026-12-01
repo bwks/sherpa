@@ -71,7 +71,9 @@ use status::{Observed, STALE};
 /// The variable holding the host's repository, `owner/name`, that `send --issue/--pr` tags.
 const REPO_ENV: &str = "AGENT_BUS_REPO";
 /// The variable Claude Code sets in the commands it runs: its session's ID.
-const SESSION_ENV: &str = "CLAUDE_CODE_SESSION_ID";
+const CLAUDE_SESSION_ENV: &str = "CLAUDE_CODE_SESSION_ID";
+/// The variable Antigravity sets in the commands it runs: its conversation's ID.
+const ANTIGRAVITY_SESSION_ENV: &str = "ANTIGRAVITY_CONVERSATION_ID";
 
 #[derive(Parser)]
 #[command(
@@ -134,8 +136,9 @@ enum Command {
         /// task.
         #[arg(long, conflicts_with = "answer")]
         github: bool,
-        /// The model the task runs on: opus, sonnet, haiku or a full ID such as
-        /// claude-sonnet-5-5. Without it, the guest's own. An answer runs on its task's model.
+        /// The model the task runs on: opus, sonnet, haiku, neon, carbon, hydrogen or a full ID
+        /// such as claude-sonnet-5-5 or gemini-4-neon-high. Without it, the guest's own. An answer
+        /// runs on its task's model.
         #[arg(long, conflicts_with = "answer", value_parser = model_id)]
         model: Option<String>,
         /// Tag the task with this issue number: the task is part of the work item it names.
@@ -177,6 +180,13 @@ enum Command {
         /// (units s, m, h, d), then listen
         #[arg(long, value_parser = listen::parse_since)]
         since: Option<Duration>,
+        /// Exit after journaling, printing and acknowledging the first live message
+        #[arg(long, conflicts_with = "until_outcome")]
+        once: bool,
+        /// Keep relaying progress messages and exit after the first non-progress message
+        /// (question, completed, failed or canceled)
+        #[arg(long, conflicts_with = "once")]
+        until_outcome: bool,
         /// The agent whose messages to print
         agent: String,
     },
@@ -303,9 +313,7 @@ async fn execute(cli: Cli) -> Result<()> {
                 &issue,
                 &pr,
                 repo.as_deref(),
-                env::var(SESSION_ENV)
-                    .ok()
-                    .filter(|session| !session.is_empty()),
+                host_session_from_environment(),
             )?;
             let server = find_server(server)?;
             send(
@@ -340,10 +348,19 @@ async fn execute(cli: Cli) -> Result<()> {
         Command::Listen {
             server,
             since,
+            once,
+            until_outcome,
             agent,
         } => {
             let server = find_server(server)?;
-            listen::listen(&server, &seed_from_environment()?, &agent, since).await
+            let stop = if once {
+                listen::StopAfter::First
+            } else if until_outcome {
+                listen::StopAfter::Outcome
+            } else {
+                listen::StopAfter::Never
+            };
+            listen::listen(&server, &seed_from_environment()?, &agent, since, stop).await
         }
         #[cfg(feature = "record")]
         Command::Record(command) => report::run(command).await,
@@ -479,6 +496,23 @@ fn new_key() -> Result<()> {
 /// `repo`, else `AGENT_BUS_REPO` when it is set and not empty.
 fn repo_or_environment(repo: Option<String>) -> Option<String> {
     repo.or_else(|| env::var(REPO_ENV).ok().filter(|repo| !repo.is_empty()))
+}
+
+/// The host agent session ID from `claude` (`CLAUDE_CODE_SESSION_ID`), else `antigravity`
+/// (`ANTIGRAVITY_CONVERSATION_ID`), ignoring empty values.
+fn host_session(claude: Option<&str>, antigravity: Option<&str>) -> Option<String> {
+    [claude, antigravity]
+        .into_iter()
+        .flatten()
+        .find(|session| !session.is_empty())
+        .map(str::to_owned)
+}
+
+/// The host agent session ID from the environment, checking Claude Code then Antigravity.
+fn host_session_from_environment() -> Option<String> {
+    let claude = env::var(CLAUDE_SESSION_ENV).ok();
+    let antigravity = env::var(ANTIGRAVITY_SESSION_ENV).ok();
+    host_session(claude.as_deref(), antigravity.as_deref())
 }
 
 /// The `work` of a task tagged with `issues` and `pull_requests` in `repo`, sent from the host's
@@ -759,6 +793,52 @@ mod tests {
     }
 
     #[test]
+    fn listen_takes_once_or_until_outcome_but_not_both() {
+        let once = Cli::try_parse_from(["agent-bus", "listen", "--once", "host"]).unwrap();
+        assert!(matches!(
+            once.command,
+            Command::Listen {
+                once: true,
+                until_outcome: false,
+                ..
+            }
+        ));
+        let outcome =
+            Cli::try_parse_from(["agent-bus", "listen", "--until-outcome", "host"]).unwrap();
+        assert!(matches!(
+            outcome.command,
+            Command::Listen {
+                once: false,
+                until_outcome: true,
+                ..
+            }
+        ));
+        let error =
+            Cli::try_parse_from(["agent-bus", "listen", "--once", "--until-outcome", "host"])
+                .err()
+                .unwrap();
+        assert_eq!(error.kind(), ErrorKind::ArgumentConflict);
+    }
+
+    #[test]
+    fn host_session_checks_claude_then_antigravity() {
+        assert_eq!(host_session(None, None), None);
+        assert_eq!(host_session(Some(""), Some("")), None);
+        assert_eq!(
+            host_session(Some("claude-s1"), Some("agy-c1")).as_deref(),
+            Some("claude-s1")
+        );
+        assert_eq!(
+            host_session(Some(""), Some("agy-c1")).as_deref(),
+            Some("agy-c1")
+        );
+        assert_eq!(
+            host_session(None, Some("agy-c1")).as_deref(),
+            Some("agy-c1")
+        );
+    }
+
+    #[test]
     fn a_task_takes_issue_and_pull_request_tags_and_an_answer_refuses_them() {
         let cli = send(&[
             "--issue", "580", "--pr", "612", "--pr", "613", "--repo", "o/r",
@@ -915,7 +995,7 @@ mod tests {
         );
         assert!(bus::agents(&bus, &agents_file, &seed).is_err());
         assert!(
-            listen::listen(&server, &seed, "not a name", None)
+            listen::listen(&server, &seed, "not a name", None, listen::StopAfter::Never)
                 .await
                 .is_err()
         );

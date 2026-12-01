@@ -5,7 +5,6 @@
 //! that are due (`report::generation`).
 
 use std::collections::{BTreeMap, HashMap};
-use std::env;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail, ensure};
@@ -34,7 +33,7 @@ use crate::store::host::{
 use crate::store::items::{self, Item};
 use crate::store::{Ref, backfill, item_for, link, read, ref_item};
 use crate::timing::Times;
-use crate::{REPO_ENV, SESSION_ENV, find_server, repo_or_environment};
+use crate::{REPO_ENV, find_server, host_session_from_environment, repo_or_environment};
 
 /// How `work reassign` names the host's usage that no item has.
 const UNATTRIBUTED: &str = "unattributed";
@@ -145,7 +144,7 @@ pub enum Command {
         #[command(subcommand)]
         action: WorkAction,
     },
-    /// The host's own usage and time, imported from its Claude Code transcripts
+    /// The host's own usage and time, imported from its Claude Code or Antigravity transcripts
     Host {
         #[command(subcommand)]
         action: HostAction,
@@ -179,8 +178,9 @@ pub enum WorkAction {
         json: bool,
     },
     /// Make the item an issue, pull request or branch names the host's active item: the host's
-    /// usage from now on is charged to it. Run inside Claude Code (`CLAUDE_CODE_SESSION_ID`
-    /// set), it is for that session; from a terminal, for every session
+    /// usage from now on is charged to it. Run inside a host agent (`CLAUDE_CODE_SESSION_ID` or
+    /// `ANTIGRAVITY_CONVERSATION_ID` set), it is for that session; from a terminal, for every
+    /// session
     Use {
         /// The bus to catch the record up from, for example `nats://192.0.2.1:4222`. Without
         /// it: `AGENT_BUS_URL`, then where `bus start` recorded the bus
@@ -193,7 +193,7 @@ pub enum WorkAction {
         #[arg(long)]
         repo: Option<String>,
     },
-    /// No active item from now on: the host's usage is unattributed. For this Claude Code
+    /// No active item from now on: the host's usage is unattributed. For this host agent
     /// session, or every session from a terminal
     Clear {
         /// The bus to catch the record up from, for example `nats://192.0.2.1:4222`. Without
@@ -839,9 +839,9 @@ fn bus_access(server: Option<String>) -> Result<BusAccess> {
 
 /// The host's record in the state directory, caught up from the bus at `server`, with
 /// `home_repo` the host's repository for a parsed Generation line's branch, and the host's
-/// transcripts imported when `AGENT_BUS_HOST_PROJECT` names its project. When it cannot be
-/// caught up or the import fails, it is opened as it is, and a warning says so. A record held
-/// by another command is waited for up to `wait`.
+/// transcripts imported when `AGENT_BUS_HOST_PROJECT` or `AGENT_BUS_HOST_WORKSPACE` is set. When
+/// it cannot be caught up or the import fails, it is opened as it is, and a warning says so. A
+/// record held by another command is waited for up to `wait`.
 async fn open_record(
     server: Option<String>,
     home_repo: Option<&str>,
@@ -852,9 +852,10 @@ async fn open_record(
     if let Some(warning) = record.behind() {
         eprintln!("{warning}");
     }
-    if let Some(project) = host::configured(None) {
+    let sources = host::configured_sources(None, None, None);
+    if !sources.is_empty() {
         let options = Options {
-            project,
+            sources,
             rescan: false,
             reprice: false,
         };
@@ -890,15 +891,13 @@ pub async fn refresh_after_send(home_repo: Option<&str>) {
 }
 
 /// Make the item `target` names (none without one) the host's active item from now on, for
-/// this Claude Code session when run inside one, else for every session.
+/// this host agent session when run inside one, else for every session.
 async fn set_focus(
     server: Option<String>,
     target: Option<&Ref>,
     home_repo: Option<&str>,
 ) -> Result<()> {
-    let session = env::var(SESSION_ENV)
-        .ok()
-        .filter(|session| !session.is_empty());
+    let session = host_session_from_environment();
     let record = open_record(server, home_repo, LOCK_WAIT).await?;
     let now = now_ms();
     let item = match target {

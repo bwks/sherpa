@@ -47,11 +47,10 @@ const HEADING: &str = "## Generation";
 const TITLE: &str = "generation";
 /// What a hand-written table row of work outside the agent bus says.
 const NOT_MEASURED: &str = "not measured";
-const NOTE: &str = "Figures from agent-bus, at list price and not billed: the agents run on the \
-Claude subscription. Guest tasks cost what Claude Code reports (`costUSD`); the host's own work \
-is priced from its Claude Code transcripts. Host cost and time are included from the first host \
-import; earlier host work is not measured. Time is work, testing (builds, tests and labs) and \
-waiting on the user.";
+const NOTE: &str = "Figures from agent-bus, at list price and not billed: the agents run on \
+subscriptions. Guest tasks cost what their runtime reports (`costUSD`); the host's own work is \
+priced from its transcripts. Host cost and time are included from the first host import; earlier \
+host work is not measured. Time is work, testing (builds, tests and labs) and waiting on the user.";
 const TABLE_HEAD: &str = "| Task | Agent | Models | Runs | Cost (USD) | Cache hit | Input | \
 Output | Cache read | Cache write | Work | Testing | Waiting on user |\n\
 |---|---|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|";

@@ -39,7 +39,7 @@ The only path between the host and a running guest agent is NATS over TLS on the
 ```mermaid
 flowchart LR
     subgraph host["Host"]
-        hostagent["Host agent<br/>Claude Code"]
+        hostagent["Host agent<br/>Claude Code / Antigravity"]
         cmds["agent-bus commands"]
         record[("agent-bus.db")]
         conf["nats.conf"]
@@ -173,14 +173,18 @@ sequenceDiagram
 The guest agent acknowledges each inbox message as soon as it reads it, before running it: a
 task runs far longer than the bus waits for an acknowledgement, and must not be delivered twice.
 
-`agent-bus listen host`, run under Claude Code's Monitor on the host, appends each message to its
-journal, then prints it as one JSON line, then acknowledges it, so each becomes a notification
-for the host agent and one printed while no Monitor read it is still in the journal (`listen
-host --since 30m` prints it again). A message that cannot be journaled or printed is not
-acknowledged, and the listener exits; the bus delivers it again after 30 s. On stderr the
-listener says once that the bus took its pull, within 10 s of starting; one that says nothing in
-15 s never reached its inbox, so keep its stderr in the same log. Readers outlive a short bus
-outage, such as `bus start` run again: the lost pull is noticed after 15 s and pulled again.
+`agent-bus listen host` appends each message to its journal, then prints it as one JSON line, then
+acknowledges it. Under Claude Code's Monitor it runs continuously, so each line becomes a
+notification for the host agent; under Antigravity it runs in a background `run_command` with
+`--until-outcome` (relaying progress lines and exiting on the first non-progress message so the
+task-completion notification wakes the host agent) or `--once` (exiting after the first live
+message). A message printed while no reader was attached stays in the journal (`listen host
+--since 30m` prints it again without counting replayed entries toward `--once` or
+`--until-outcome`). A message that cannot be journaled or printed is not acknowledged, and the
+listener exits; the bus delivers it again after 30 s. On stderr the listener says once that the
+bus took its pull, within 10 s of starting; one that says nothing in 15 s never reached its inbox,
+so keep its stderr in the same log. Readers outlive a short bus outage, such as `bus start` run
+again: the lost pull is noticed after 15 s and pulled again.
 
 ### A question and its answer
 
@@ -432,10 +436,10 @@ uncommitted changes.
 ### Model per task
 
 `send --model <alias or id>` sets the task's model; `model::model_id` is the one place the
-aliases map to current IDs; `send` refuses a name that is not a Claude model ID, and the guest
-fails such a task without running it. Without one, the guest's `--model` (from
-`AGENT_BUS_MODEL`), else `DEFAULT_MODEL`, is used. An answer runs on the model stored with the
-task's session.
+aliases (`opus`, `sonnet`, `haiku`, `neon`, `carbon`, `hydrogen`) map to current IDs; `send`
+refuses a name that is not a `claude-` or `gemini-` model ID, and the guest fails such a task
+without running it. Without one, the guest's `--model` (from `AGENT_BUS_MODEL`), else
+`DEFAULT_MODEL`, is used. An answer runs on the model stored with the task's session.
 
 ### Base sessions and forking
 
@@ -595,21 +599,34 @@ leaves it unattributed.
 
 ## Host usage and time
 
-The host agent runs Claude Code interactively, not through the bus, so its cost is in no
-outcome. It is read from Claude Code's own transcripts instead (`host` module, `store::host`).
+The host agent runs Claude Code or Antigravity interactively, not through the bus, so its cost is
+in no outcome. It is read from the host agent's own transcripts instead (`host` module,
+`store::host`).
 
 ### Host import
 
-Every record command imports the host's transcripts after catching up, when
-`AGENT_BUS_HOST_PROJECT` names Claude Code's project directory of the host's sherpa checkout, so
-there is no per-turn hook; `host import` does it by hand. Nothing is assumed: without a project
-nothing is imported.
+Every record command imports the host's transcripts after catching up when at least one host source
+is configured; `host import` does it by hand. Nothing is assumed: without a configured source
+nothing is imported. Both sources can be configured at once and feed the same `agent-bus.db`.
 
-- **What counts** (`host::transcript::parse`). An `assistant` line with a message ID, usage and a
-  real model is an API response, and its `tool_use` blocks start tool calls that `tool_result`
-  blocks end. Any other non-meta `user` line is a prompt, the user's only when its origin is
-  `human`; a prompt Claude Code wrote (a task notification, a compaction summary) starts a turn
-  but neither ends nor starts a wait on the user. Subagents' transcripts are read too.
+- **Claude Code** (`--project` / `AGENT_BUS_HOST_PROJECT`, under `~/.claude/projects/`): walks
+  `<project>/<session>.jsonl` and `<project>/<session>/subagents/agent-<id>.jsonl`
+  (`host::transcript::parse`). An `assistant` line with a message ID, usage and a real model is an
+  API response, and its `tool_use` blocks start tool calls that `tool_result` blocks end. Any
+  other non-meta `user` line is a prompt, the user's only when its origin is `human`; a prompt
+  Claude Code wrote (a task notification, a compaction summary) starts a turn but neither ends nor
+  starts a wait on the user.
+- **Antigravity** (`--workspace` / `AGENT_BUS_HOST_WORKSPACE`, paired with `--antigravity` /
+  `AGENT_BUS_HOST_ANTIGRAVITY` / `ANTIGRAVITY_APP_DATA_DIR`, else `~/.gemini/antigravity-cli`):
+  opens `conversation_summaries.db` read-only via Turso (`host::antigravity::discover`) to select
+  conversations whose `workspace_uris` include the workspace checkout, linking subagents via
+  `parent_conversation_id` to their root conversation, and reads each conversation's
+  `brain/<id>/.system_generated/logs/transcript.jsonl` (`host::antigravity::parse_line`).
+  `USER_INPUT` lines are prompts (`source == "USER_EXPLICIT"` for the user), `PLANNER_RESPONSE`
+  lines with a model and token counts are API responses keyed by `<conversation_id>:<step_index>`,
+  and positional `GENERIC` steps close the preceding `PLANNER_RESPONSE`'s `tool_calls` using
+  `Completed At:` (else `created_at`); incremental reads resume pending tool calls from open
+  `host_span` rows.
 - **Dedupe.** Claude Code writes one line per content block, and a resumed or forked session
   copies its history into a new file. A response is one row keyed by its message ID across all
   files, keeping the earliest time and the largest of each count, so a partial line never lowers
@@ -624,12 +641,15 @@ nothing is imported.
 ### Pricing
 
 Transcripts carry tokens, not cost, so the host prices them (`price` module): five rates per
-model, fitted exactly to Claude Code's own per-model `costUSD`, not taken from a price page. The
-rates are whole thousandths of a dollar per million tokens, so a cost is exact in nanodollars
-until the last division. A model without a rate, or a response not at standard speed (fast
-mode), keeps its tokens with no cost, shown as `+N unpriced`; `host import --reprice` prices
-them once a rate exists. A priced row is never priced again, so a rate change does not rewrite
-history. A forked session's copied history is counted once, in the session first read.
+model, with Claude rates fitted to Claude Code's own per-model `costUSD` and Gemini 4 rates from
+standard API list pricing (implicit caching, zero cache-write charge). Trailing reasoning-effort
+suffixes (`-low`, `-medium`, `-high`, `-xhigh`, `-max`) are stripped before lookup so Antigravity
+slugs map to their base model's rates. The rates are whole thousandths of a dollar per million
+tokens, so a cost is exact in nanodollars until the last division. A model without a rate, or a
+response not at standard speed (fast mode), keeps its tokens with no cost, shown as `+N unpriced`;
+`host import --reprice` prices them once a rate exists. A priced row is never priced again, so a
+rate change does not rewrite history. A forked session's copied history is counted once, in the
+session first read.
 
 ### Attribution
 
@@ -637,8 +657,9 @@ Explicit only: nothing reads the conversation.
 
 - `work use --issue N | --pr N | --branch B` makes that item the active one from now on, and
   `work clear` makes none active: for the current session inside Claude Code
-  (`CLAUDE_CODE_SESSION_ID`), else for every session. `send --issue/--pr` does the same for the
-  sending session, at the bus's publish time; an answer never moves it.
+  (`CLAUDE_CODE_SESSION_ID`) or Antigravity (`ANTIGRAVITY_CONVERSATION_ID`), else for every
+  session. `send --issue/--pr` does the same for the sending session, at the bus's publish time;
+  an answer never moves it.
 - **The rule** (`store::host::active`): a response is charged to the item of the newest focus
   row at or before its time, for its session or every session; none leaves it unattributed. A
   subagent is charged whole to the item active when it started.
@@ -660,11 +681,13 @@ Not recorded: a task's time in the queue; Monitor, background waits, `sleep` and
 gap before a prompt that is not the user's; and anything past 30 minutes of one wait, so a night
 between two prompts is not counted.
 
-**Classification** (`timing::classify`): a Bash command any of whose parts builds or tests
+**Classification** (`timing::classify`): a `Bash` (`command`) or `run_command` (`CommandLine`,
+unquoting JSON-encoded transcript arguments) command any of whose parts builds or tests
 (cargo, the `sherpa` lifecycle commands, `tests/labs/` scripts) is testing, looking through
-`ssh`, `sh -c` and wrappers; the waiting tools are excluded. Inside a turn (`timing::segments`,
-shared by host and guest), a stretch is testing when a testing call covers it, not counted when
-an excluded call does, and work otherwise, so parallel calls count once.
+`ssh`, `sh -c` and wrappers; the waiting tools (`Monitor`, `TaskOutput`, `BashOutput`, `wait`,
+`wait_5_seconds`, `schedule`) are excluded. Inside a turn (`timing::segments`, shared by host and
+guest), a stretch is testing when a testing call covers it, not counted when an excluded call does,
+and work otherwise, so parallel calls count once.
 
 **Open tasks** come from the messages: a task is open from its `task` message, or an answer, to
 its next outcome. A `question` does not close it, since its wait is the task's own waiting on the
@@ -678,16 +701,24 @@ that resumes it is not in the stream, so the time between results is not counted
 and testing go on the outcome's `usage`.
 
 **The host** is timed from each session's main transcript, a subagent's time being inside its
-parent's `Agent` call, and a stretch is charged to the item of the response before it, so host
-time follows host cost. The host keeps raw spans and cuts them when reporting, because its data
-arrives in pieces and its items can change later; an agent's run never changes item, so the
+parent's subagent tool call, and a stretch is charged to the item of the response before it, so
+host time follows host cost. The host keeps raw spans and cuts them when reporting, because its
+data arrives in pieces and its items can change later; an agent's run never changes item, so the
 guest reduces it to two numbers.
 
-### The SessionEnd hook
+### The host hooks (`SessionEnd` and `Stop`)
 
-A safety net: a final import and Generation write when a host session ends. `host import --hook`
-reads `transcript_path` from the hook's JSON, exits 0 when it imported or the record was busy
-(its holder imports) and 1 on a failure, and never exits 2, which would stop Claude stopping.
+A safety net: importing transcripts and syncing due Generation sections from the host agent's
+lifecycle hook (`host import --hook`).
+
+- **Claude Code (`SessionEnd`):** reads snake_case JSON (`transcript_path`, `session_id`,
+  `hook_event_name`) on stdin, prints nothing on stdout, forces a Generation sync for due pull
+  requests, and exits 0 (imported or busy) or 1 (failure) — never 2.
+- **Antigravity (`Stop`):** reads camelCase JSON (`transcriptPath`, `conversationId`,
+  `hookEventName`, `workspacePaths`, `cwd`) on stdin, derives the workspace's `conversation_summaries.db`
+  (falling back to the single transcript file when absent), runs a debounced Generation sync (new
+  outcomes write at once; host-only changes stay on the 10-minute debounce), prints `{}` on stdout
+  when exiting 0 so the turn stops cleanly, and exits 1 on failure.
 
 ## Pull request Generation section
 
@@ -833,7 +864,9 @@ host has no checkout and builds nothing: build `agent-bus` in a dev guest and in
    running agent is left alone. Starting it needs the user: Claude Code's auto mode does not let
    the host agent start an agent that runs commands from network messages unless a permission
    rule allows that one command.
-5. **The listener.** `agent-bus listen host` under Claude Code's Monitor; only one runs.
+5. **The listener.** `agent-bus listen host` under Claude Code's Monitor, or
+   `agent-bus listen --until-outcome host` in a background `run_command` under Antigravity (re-armed
+   after each outcome); only one runs.
 6. **Tasks.** `send --to dev01 [--model sonnet] [--github] [--issue N] "<task>"`, `send --answer`
    and `cancel`.
 
@@ -846,11 +879,16 @@ idle and answer its questions (an answer sent to the new name finds no session),
 under the new name, which stops the old agent in the same checkout, `unenroll` the old name, and
 delete its files in the guest by hand. Old tasks keep the old name in the record.
 
-**The host's usage.** Set `AGENT_BUS_HOST_PROJECT`, beside `AGENT_BUS_REPO`, to Claude Code's
-directory of the host's checkout, such as `~/.claude/projects/-home-<user>-code-rust-sherpa`.
-Then add, in `.claude/settings.local.json` of that checkout (agent-bus never writes it), a
-`SessionEnd` hook of type `command` running `<load secrets> ~/.local/bin/agent-bus host import
---hook`, with `"timeout": 30` to raise the 1.5 s that `SessionEnd` hooks share.
+**The host's usage.** Beside `AGENT_BUS_REPO`:
+- For **Claude Code**, set `AGENT_BUS_HOST_PROJECT` to Claude Code's directory of the host's
+  checkout (such as `~/.claude/projects/-home-<user>-code-rust-sherpa`), and add a `SessionEnd`
+  command hook in `.claude/settings.local.json` running
+  `<load secrets> ~/.local/bin/agent-bus host import --hook` with `"timeout": 30`.
+- For **Antigravity**, set `AGENT_BUS_HOST_WORKSPACE` to the checkout path (such as
+  `/home/<user>/code/rust/sherpa`) and optionally `AGENT_BUS_HOST_ANTIGRAVITY` (defaults to
+  `ANTIGRAVITY_APP_DATA_DIR`, else `~/.gemini/antigravity-cli`), and add a `Stop` command hook in
+  `.agents/hooks.json` or `~/.gemini/config/hooks.json` running
+  `<load secrets> ~/.local/bin/agent-bus host import --hook` with `"timeout": 30`.
 
 **Checking health.** `bus status`, `agents` (online, running, queued, the record's lag), `open`,
 `listen host --since 1h` for an outcome the host agent missed, `show <task>`, `host status`, and

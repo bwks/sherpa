@@ -1,18 +1,22 @@
-//! `host import`: read the host's Claude Code transcripts into the record.
+//! `host import`: read the host's transcripts (Claude Code and Antigravity) into the record.
 //!
-//! Every `*.jsonl` under the project directory is a transcript: the main ones at
+//! For Claude Code, every `*.jsonl` under the project directory is a transcript: the main ones at
 //! `<project>/<session>.jsonl`, a subagent's at `<project>/<session>/subagents/agent-<id>.jsonl`.
+//! For Antigravity, `conversation_summaries.db` under the app data directory selects the
+//! conversations (and their subagents) belonging to the configured workspace, whose transcripts
+//! live at `brain/<conversation-id>/.system_generated/logs/transcript.jsonl`.
+//!
 //! Each file has a cursor: the inode and the offset just after the last complete line read. A
 //! file whose size equals its offset is not opened; one that grew is read from the offset; one
 //! that shrank, or whose inode changed, is read from the start. A half-written last line is left
 //! for the next run; a complete line that does not parse is counted and passed. Reading from the
-//! start is always safe: every row is keyed (a response by its `message.id`, a prompt by its
-//! line's `uuid`, a tool call by its ID) so the same bytes twice change nothing.
+//! start is always safe: every row is keyed so the same bytes twice change nothing.
 //!
 //! Lines from before the first import (the install time, kept in the record) are not imported.
 //! Each file is one transaction: its rows and its cursor commit together. After the files, every
 //! unpinned response is attributed again.
 
+use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
 use std::os::unix::fs::MetadataExt;
@@ -24,25 +28,40 @@ use serde::{Deserialize, Serialize};
 use tracing::instrument;
 use turso::Connection;
 
+use crate::host::antigravity::{self, ParserState};
 use crate::host::transcript::{Entry, parse};
 use crate::store::host::{
     Cursor, Transcript, attribute, cursor, end_call, installed_at, keep_call, keep_prompt,
-    keep_response, reprice, rescan, save_cursor,
+    keep_response, open_calls, reprice, rescan, save_cursor,
 };
 
-/// What a transcript's name ends with.
+/// What a Claude Code transcript's name ends with.
 const TRANSCRIPT_EXTENSION: &str = "jsonl";
-/// The directory a session keeps its subagents' transcripts in.
+/// The directory a Claude Code session keeps its subagents' transcripts in.
 const SUBAGENTS_DIR: &str = "subagents";
-/// What a subagent's transcript name starts with, before its ID.
+/// What a Claude Code subagent's transcript name starts with, before its ID.
 const SUBAGENT_PREFIX: &str = "agent-";
-/// How deep under the project directory transcripts are looked for.
+/// How deep under a Claude Code project directory transcripts are looked for.
 const MAX_DEPTH: usize = 3;
+
+/// Where host transcripts come from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Source {
+    Claude(PathBuf),
+    Antigravity {
+        app_data_dir: PathBuf,
+        workspace: PathBuf,
+    },
+    AntigravityFile {
+        path: PathBuf,
+        conversation_id: String,
+    },
+}
 
 /// What to import.
 #[derive(Debug, Clone)]
 pub struct Options {
-    pub project: PathBuf,
+    pub sources: Vec<Source>,
     pub rescan: bool,
     pub reprice: bool,
 }
@@ -59,41 +78,66 @@ pub struct Imported {
     pub installed_at_ms: u64,
 }
 
+/// Which transcript line format a file uses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Format {
+    Claude,
+    Antigravity,
+}
+
 /// One transcript file and whose it is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Found {
     path: PathBuf,
+    project: String,
+    conversation_id: String,
     session: String,
     agent_id: Option<String>,
+    format: Format,
 }
 
-/// Import the transcripts of `options.project` into the record on `conn`, at `now_ms`.
+impl Source {
+    /// Human-readable label and `host_transcript.project` key for this source.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the source path is not valid UTF-8.
+    pub fn project_key(&self) -> Result<String> {
+        let path = match self {
+            Self::Claude(project) => project.as_path(),
+            Self::Antigravity { workspace, .. } => workspace.as_path(),
+            Self::AntigravityFile { path, .. } => path.parent().unwrap_or(path.as_path()),
+        };
+        path.to_str()
+            .map(str::to_owned)
+            .context("The transcript source's path is not valid UTF-8")
+    }
+}
+
+/// Import the transcripts of `options.sources` into the record on `conn`, at `now_ms`.
 ///
 /// # Errors
 ///
-/// Fails when the project directory cannot be read, or the record cannot be written; files
-/// committed before the failure stay imported.
-#[instrument(skip(conn), fields(project = %options.project.display()))]
+/// Fails when a source cannot be read, or the record cannot be written; files committed before
+/// the failure stay imported.
+#[instrument(skip(conn), fields(sources = options.sources.len()))]
 pub async fn import(conn: &mut Connection, options: &Options, now_ms: u64) -> Result<Imported> {
-    let project = options
-        .project
-        .to_str()
-        .context("The project directory's path is not valid UTF-8")?;
     let mut imported = Imported {
         installed_at_ms: installed_at(conn, now_ms).await?,
         ..Imported::default()
     };
-    if options.rescan {
-        rescan(conn, project).await?;
-    }
     let mut found = Vec::new();
-    find(&options.project, 0, &mut found).with_context(|| {
-        format!(
-            "Unable to read the transcripts in {}",
-            options.project.display()
-        )
-    })?;
+    for source in &options.sources {
+        let project = source.project_key()?;
+        if options.rescan {
+            rescan(conn, &project).await?;
+        }
+        discover_source(source, &project, &mut found).await?;
+    }
     found.sort_by(|a, b| a.path.cmp(&b.path));
+    let mut seen = HashSet::new();
+    found.retain(|file| seen.insert(file.path.clone()));
+
     for file in &found {
         imported.files += 1;
         let path = file
@@ -116,6 +160,12 @@ pub async fn import(conn: &mut Connection, options: &Options, now_ms: u64) -> Re
             .iter()
             .rposition(|byte| *byte == b'\n')
             .map_or(0, |end| end + 1);
+        let mut agy_state = if file.format == Format::Antigravity && start > 0 {
+            let open = open_calls(conn, &file.session).await?;
+            ParserState::with_open_calls(&file.conversation_id, &open)
+        } else {
+            ParserState::default()
+        };
         let tx = conn
             .transaction()
             .await
@@ -130,7 +180,17 @@ pub async fn import(conn: &mut Connection, options: &Options, now_ms: u64) -> Re
             }
             let entry = str::from_utf8(line)
                 .ok()
-                .and_then(|line| parse(line, &file.session, file.agent_id.as_deref()).ok());
+                .and_then(|line| match file.format {
+                    Format::Claude => parse(line, &file.session, file.agent_id.as_deref()).ok(),
+                    Format::Antigravity => antigravity::parse_line(
+                        line,
+                        &file.conversation_id,
+                        &file.session,
+                        file.agent_id.as_deref(),
+                        &mut agy_state,
+                    )
+                    .ok(),
+                });
             let Some(entry) = entry else {
                 kept.skipped += 1;
                 imported.skipped += 1;
@@ -145,7 +205,7 @@ pub async fn import(conn: &mut Connection, options: &Options, now_ms: u64) -> Re
             &tx,
             &Transcript {
                 path,
-                project,
+                project: &file.project,
                 session: &file.session,
                 agent_id: file.agent_id.as_deref(),
                 cursor: kept,
@@ -162,6 +222,47 @@ pub async fn import(conn: &mut Connection, options: &Options, now_ms: u64) -> Re
     }
     imported.attributed = attribute(conn).await?;
     Ok(imported)
+}
+
+/// Add every transcript belonging to `source` into `found`.
+async fn discover_source(source: &Source, project: &str, found: &mut Vec<Found>) -> Result<()> {
+    match source {
+        Source::Claude(dir) => {
+            find(dir, project, 0, found)
+                .with_context(|| format!("Unable to read the transcripts in {}", dir.display()))?;
+        }
+        Source::Antigravity {
+            app_data_dir,
+            workspace,
+        } => {
+            for transcript in antigravity::discover(app_data_dir, workspace).await? {
+                found.push(Found {
+                    path: transcript.path,
+                    project: project.to_owned(),
+                    conversation_id: transcript.conversation_id,
+                    session: transcript.session,
+                    agent_id: transcript.agent_id,
+                    format: Format::Antigravity,
+                });
+            }
+        }
+        Source::AntigravityFile {
+            path,
+            conversation_id,
+        } => {
+            if path.is_file() {
+                found.push(Found {
+                    path: path.clone(),
+                    project: project.to_owned(),
+                    conversation_id: conversation_id.clone(),
+                    session: conversation_id.clone(),
+                    agent_id: None,
+                    format: Format::Antigravity,
+                });
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Where to start reading a file of `inode` and `size`, given where reading it stopped; `None`
@@ -236,27 +337,27 @@ fn read_from(path: &Path, offset: u64) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-/// Add every transcript under `dir`, `depth` levels below the project directory, to `found`.
-fn find(dir: &Path, depth: usize, found: &mut Vec<Found>) -> Result<()> {
+/// Add every Claude Code transcript under `dir`, `depth` levels below `project`, to `found`.
+fn find(dir: &Path, project: &str, depth: usize, found: &mut Vec<Found>) -> Result<()> {
     for entry in fs::read_dir(dir)? {
         let path = entry?.path();
         if path.is_dir() {
             if depth + 1 < MAX_DEPTH {
-                find(&path, depth + 1, found)?;
+                find(&path, project, depth + 1, found)?;
             }
         } else if path
             .extension()
             .is_some_and(|extension| extension == TRANSCRIPT_EXTENSION)
         {
-            found.push(whose(path));
+            found.push(whose(path, project));
         }
     }
     Ok(())
 }
 
-/// The session and subagent of the transcript at `path`, from where it is: a subagent's is
-/// `<session>/subagents/agent-<id>.jsonl`; any other's session is its name.
-fn whose(path: PathBuf) -> Found {
+/// The session and subagent of the Claude Code transcript at `path`, from where it is: a
+/// subagent's is `<session>/subagents/agent-<id>.jsonl`; any other's session is its name.
+fn whose(path: PathBuf, project: &str) -> Found {
     let stem = path
         .file_stem()
         .map_or_else(String::new, |stem| stem.to_string_lossy().into_owned());
@@ -274,14 +375,20 @@ fn whose(path: PathBuf) -> Found {
         session_dir,
     ) {
         (true, Some(agent), Some(session)) => Found {
+            conversation_id: agent.to_owned(),
             agent_id: Some(agent.to_owned()),
             session,
+            project: project.to_owned(),
             path,
+            format: Format::Claude,
         },
         _ => Found {
+            conversation_id: stem.clone(),
             session: stem,
             agent_id: None,
+            project: project.to_owned(),
             path,
+            format: Format::Claude,
         },
     }
 }
@@ -296,6 +403,7 @@ mod tests {
 
     use jiff::Timestamp;
     use serde_json::{Value, json};
+    use turso::Builder;
 
     use crate::generation::placement::Placements;
     use crate::store::Store;
@@ -382,7 +490,7 @@ mod tests {
 
     fn options(project: &Path) -> Options {
         Options {
-            project: project.to_owned(),
+            sources: vec![Source::Claude(project.to_owned())],
             rescan: false,
             reprice: false,
         }
@@ -602,11 +710,127 @@ mod tests {
         .unwrap();
         assert_eq!(found.started_at_ms, Some(T0 + 10));
         assert_eq!(
-            whose(dir.join("s1/subagents/agent-a1.jsonl")),
+            whose(
+                dir.join("s1/subagents/agent-a1.jsonl"),
+                dir.to_str().unwrap()
+            ),
             Found {
                 path: dir.join("s1/subagents/agent-a1.jsonl"),
+                project: dir.to_str().unwrap().to_owned(),
+                conversation_id: "a1".to_owned(),
                 session: "s1".to_owned(),
                 agent_id: Some("a1".to_owned()),
+                format: Format::Claude,
+            }
+        );
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn antigravity_transcripts_import_with_pricing_subagents_and_incremental_tool_results() {
+        let dir = scratch("antigravity");
+        let db_path = dir.join(antigravity::SUMMARIES_DB);
+        let db = Builder::new_local(db_path.to_str().unwrap())
+            .build()
+            .await
+            .unwrap();
+        let db_conn = db.connect().unwrap();
+        db_conn
+            .execute_batch(
+                r#"CREATE TABLE conversation_summaries (
+                    conversation_id TEXT PRIMARY KEY,
+                    workspace_uris TEXT NOT NULL,
+                    parent_conversation_id TEXT NOT NULL DEFAULT ''
+                );
+                INSERT INTO conversation_summaries VALUES
+                    ('c1', '["file:///work/sherpa"]', ''),
+                    ('sub1', '["file:///work/sherpa"]', 'c1');"#,
+            )
+            .await
+            .unwrap();
+        drop(db_conn);
+        drop(db);
+
+        let main_path = dir.join("brain/c1/.system_generated/logs/transcript.jsonl");
+        let sub_path = dir.join("brain/sub1/.system_generated/logs/transcript.jsonl");
+        fs::create_dir_all(main_path.parent().unwrap()).unwrap();
+        fs::create_dir_all(sub_path.parent().unwrap()).unwrap();
+
+        // First import sees the prompt and PLANNER_RESPONSE before the tool finishes.
+        write(
+            &main_path,
+            &[
+                json!({
+                    "step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT",
+                    "created_at": at(0), "content": "Run tests"
+                }),
+                json!({
+                    "step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE",
+                    "created_at": at(1_000), "model": "gemini-4-neon-high",
+                    "input_tokens": 1_000_000, "cache_read_tokens": 0, "output_tokens": 100_000,
+                    "tool_calls": [
+                        { "name": "run_command", "args": { "CommandLine": r#""cargo test""# } }
+                    ]
+                }),
+            ],
+        );
+        write(
+            &sub_path,
+            &[json!({
+                "step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE",
+                "created_at": at(2_000), "model": "gemini-4-hydrogen-low",
+                "input_tokens": 1_000_000, "cache_read_tokens": 0, "output_tokens": 0
+            })],
+        );
+
+        let (_store, mut conn) = record().await;
+        let opts = Options {
+            sources: vec![Source::Antigravity {
+                app_data_dir: dir.clone(),
+                workspace: PathBuf::from("/work/sherpa"),
+            }],
+            rescan: false,
+            reprice: false,
+        };
+        let first = import(&mut conn, &opts, T0).await.unwrap();
+        assert_eq!((first.files, first.responses), (2, 2));
+
+        // Second import appends the GENERIC tool result and final response: the open tool call
+        // from the first pass is closed and counted as testing time.
+        append(
+            &main_path,
+            &format!(
+                "{}\n{}\n",
+                json!({
+                    "step_index": 2, "source": "MODEL", "type": "GENERIC",
+                    "created_at": at(1_500),
+                    "content": format!("Created At: {}\nCompleted At: {}\nok", at(1_500), at(61_000))
+                }),
+                json!({
+                    "step_index": 3, "source": "MODEL", "type": "PLANNER_RESPONSE",
+                    "created_at": at(62_000), "model": "gemini-4-neon-high",
+                    "input_tokens": 0, "cache_read_tokens": 1_000_000, "output_tokens": 0
+                })
+            ),
+        );
+        let second = import(&mut conn, &opts, T0 + 70_000).await.unwrap();
+        assert_eq!((second.read, second.responses), (1, 1));
+
+        let found = rows(&conn).await;
+        assert_eq!(found.len(), 3);
+        let total_cost: f64 = found.iter().filter_map(|row| row.cost_usd).sum();
+        // Neon ($3 + $1.50 = $4.50) + Hydrogen ($1.50) + Neon cached ($0.15) = $6.15.
+        assert!((total_cost - 6.15).abs() < 1e-9, "{total_cost}");
+
+        let times = host_times(&conn, None, &Placements::default())
+            .await
+            .unwrap();
+        assert_eq!(
+            times.get(&(None, None)).copied().unwrap_or_default(),
+            Times {
+                work: 1_000 + 1_000,
+                testing: 60_000,
+                waiting: 0,
             }
         );
         fs::remove_dir_all(&dir).unwrap();
