@@ -5369,13 +5369,13 @@ echo "$*" >> '{}'
         let xml = vm_domain_xml(data::DiskImageCloneMethod::Overlay);
 
         let base = format!(
-            "<source file='/images/ubuntu_linux/virtual_machine/{}/virtioa.qcow2'>\n          \
-             <seclabel model='dac' relabel='no'/>\n        </source>",
+            "<source file='/images/ubuntu_linux/virtual_machine/{}/virtioa.qcow2'>\n        \
+             <seclabel model='dac' relabel='no'/>\n      </source>",
             data::NodeConfig::ubuntu_linux().version
         );
         assert!(
             xml.contains(&format!(
-                "<backingStore type='file'>\n        <format type='qcow2'/>\n        {base}"
+                "<backingStore type='file'>\n        <format type='qcow2'/>\n      {base}"
             )),
             "{xml}"
         );
@@ -5383,7 +5383,7 @@ echo "$*" >> '{}'
         for pool_file in ["vm-lab1-hdd.qcow2", "vm-lab1.iso"] {
             assert!(
                 xml.contains(&format!(
-                    "<source file='{SHERPA_STORAGE_POOL_PATH}/{pool_file}'/>"
+                    "<source file='{SHERPA_STORAGE_POOL_PATH}/{pool_file}'>\n      </source>"
                 )),
                 "{pool_file}: {xml}"
             );

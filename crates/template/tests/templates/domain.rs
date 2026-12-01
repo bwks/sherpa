@@ -34,7 +34,7 @@ fn base_domain_template() -> DomainTemplate {
             driver_format: DiskFormats::Qcow2,
             source: DiskFile {
                 path: "/opt/sherpa/labs/a10736e8/dev01.qcow2".to_string(),
-                image: false,
+                relabel: true,
             },
             backing: None,
             target_dev: DiskTargets::Vda,

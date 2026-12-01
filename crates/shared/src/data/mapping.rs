@@ -15,20 +15,20 @@ pub struct CloneDisk {
     pub method: DiskImageCloneMethod,
 }
 
-/// A file a domain disk opens, and whether it is an image file, which libvirt must not relabel.
+/// A file a domain disk opens, and whether libvirt relabels it.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct DiskFile {
     pub path: String,
-    pub image: bool,
+    pub relabel: bool,
 }
 
 impl DiskFile {
-    /// The file at `path`, an image file when it is under the images folder `images`.
+    /// The file at `path`, which libvirt relabels unless it is under the images folder `images`.
     #[must_use]
     pub fn new(path: impl Into<String>, images: &Path) -> Self {
         let path = path.into();
-        let image = Path::new(&path).starts_with(images);
-        Self { path, image }
+        let relabel = !Path::new(&path).starts_with(images);
+        Self { path, relabel }
     }
 }
 

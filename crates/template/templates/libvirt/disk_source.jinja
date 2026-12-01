@@ -1,19 +1,14 @@
-{%- if disk.source.image %}
-      <source file='{{ disk.source.path }}'>
+{%- macro source(file) %}
+      <source file='{{ file.path }}'>
+        {%- if !file.relabel %}
         <seclabel model='dac' relabel='no'/>
+        {%- endif %}
       </source>
-{%- else %}
-      <source file='{{ disk.source.path }}'/>
-{%- endif %}
+{%- endmacro %}
+{%- call source(disk.source) %}
 {%- if let Some(backing) = disk.backing %}
       <backingStore type='file'>
         <format type='{{ backing.format }}'/>
-        {%- if backing.file.image %}
-        <source file='{{ backing.file.path }}'>
-          <seclabel model='dac' relabel='no'/>
-        </source>
-        {%- else %}
-        <source file='{{ backing.file.path }}'/>
-        {%- endif %}
+        {%- call source(backing.file) %}
       </backingStore>
 {%- endif %}

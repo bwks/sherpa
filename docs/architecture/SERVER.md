@@ -352,9 +352,10 @@ the last domain using it stops, so a crash of libvirtd or of the host would leav
 behind a VM's boot overlay, and a sandbox's base image and Docker store behind its two overlays.
 The overlay's base is given in the domain XML as its `<backingStore>`, which libvirt uses
 instead of probing the overlay's header, and AppArmor's `virt-aa-helper` reads it there to let
-QEMU read the base. Which file is an image file is decided in Rust: `shared::data::DiskFile::new`
-marks a path under the images folder, `NodeDisk` carries a `DiskFile` for its source and a
-`DiskBacking` for an overlay's base, and `libvirt/disk_source.jinja` renders them. The disks in
+QEMU read the base. Which file libvirt relabels is decided in Rust: `shared::data::DiskFile::new`
+sets `relabel` to false for a path under the images folder, `NodeDisk` carries a `DiskFile` for
+its source and a `DiskBacking` for an overlay's base, and the `source` macro of
+`libvirt/disk_source.jinja` renders each `DiskFile` as a `<source>`. The disks in
 the storage pool, overlays and copies, are relabelled by libvirt. `sherpad doctor --images`, run
 as root, gives every file under the images folder back to `sherpa:kvm` with its mode
 (`doctor::set_image_modes`, `fchownat` without following a symlink), and the install and update

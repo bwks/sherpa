@@ -107,7 +107,7 @@ fn config_drive_name(device: &str) -> String {
     format!("{device}.iso")
 }
 
-/// The file at `path` a domain disk opens, an image file when it is in the images folder.
+/// The file at `path` a domain disk opens, which libvirt relabels unless it is in the images folder.
 pub(super) fn disk_file(path: &str) -> DiskFile {
     DiskFile::new(path, &ImagePaths::installed().images)
 }
@@ -489,7 +489,7 @@ mod tests {
         let store = "/opt/sherpa/images/arista_eos/sandbox/4.35.0F/virtiob.qcow2";
         for path in [base, store] {
             let backing = qcow2_base(path);
-            assert!(backing.file.image, "{path}");
+            assert!(!backing.file.relabel, "{path}");
             assert_eq!(backing.file.path, path);
         }
         for volume in [
@@ -497,7 +497,7 @@ mod tests {
             docker_disk_name("ceos1-abc12345"),
             config_drive_name("ceos1-abc12345"),
         ] {
-            assert!(!disk_file(&pool_path(&volume)).image, "{volume}");
+            assert!(disk_file(&pool_path(&volume)).relabel, "{volume}");
         }
     }
 

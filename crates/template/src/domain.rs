@@ -495,7 +495,7 @@ mod tests {
             driver_format: DiskFormats::Qcow2,
             source: DiskFile {
                 path: "/pool/test-uk-lab1.qcow2".to_string(),
-                image: false,
+                relabel: true,
             },
             backing: None,
             target_dev: DiskTargets::Vda,
