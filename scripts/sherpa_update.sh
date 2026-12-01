@@ -9,8 +9,13 @@
 # replaces the binaries, and restarts the service. Does NOT re-run full
 # installation (packages, users, etc.).
 #
-# A server with a lab, running or down, is refused before anything changes:
-# the lab's disks are built on the images, which a release may move.
+# A server with a lab, running or down, is refused before anything changes when
+# the update moves the images into kind folders (installed sherpad older than
+# v0.9.6, target v0.9.6 or later), or when the installed sherpad's version
+# cannot be read: the lab's disks are built on the images the move relocates.
+# An update that gives the images to sherpa:kvm (installed older than v0.9.8,
+# target v0.9.8 or later) with labs on the server warns to run
+# `sudo sherpad doctor --images` again once those labs are destroyed.
 #
 # Servers older than 0.5.0 kept their data in a SurrealDB container. This
 # script cannot move that data, so it refuses such a server before anything
@@ -62,6 +67,9 @@ GITHUB_API_URL="https://api.github.com/repos/${GITHUB_REPO}/releases/latest"
 GITHUB_DOWNLOAD_URL="https://github.com/${GITHUB_REPO}/releases/download"
 TARGET="x86_64-unknown-linux-gnu"
 SHERPA_VERSION=""
+# The version the installed sherpad reports, read before anything is stopped or replaced; empty
+# when it cannot be read.
+INSTALLED_VERSION=""
 FORCE=false
 SHERPA_ARTIFACT_DIR="${SHERPA_ARTIFACT_DIR:-}"
 # What the update has done so far, so that finish_update can undo it on a failure.
@@ -123,7 +131,11 @@ binaries back and starts the release that was installed. It does NOT
 reinstall system packages, users or Docker. A server older than 0.5.0 is
 refused: update it to ${LAST_MIGRATING_VERSION} first with that release's update
 script, which moves its data into the embedded database. A server with a lab,
-running or down, is refused before anything changes: destroy every lab first.
+running or down, is refused before anything changes when the installed sherpad
+is older than ${FIRST_RELEASE_WITH_KIND_FOLDERS} and the target is ${FIRST_RELEASE_WITH_KIND_FOLDERS} or later, or when
+the installed sherpad's version cannot be read: destroy every lab first. Labs
+on a server updated across ${FIRST_RELEASE_WITH_KVM_IMAGES} get a warning to run
+'sudo sherpad doctor --images' again once they are destroyed.
 
 Options:
   --version VERSION     Install a specific version (e.g. v0.3.18)
@@ -575,15 +587,43 @@ lab_ids() {
     done
 }
 
-# Refuse, before anything changes, to update a server with a lab, running or down: its disks
-# are built on the images, which a release may move.
+# Print the version the installed sherpad reports, such as 0.9.6, when it can be read and has
+# the form of a release; nothing otherwise.
+installed_sherpad_version() {
+    local version
+    version="$(trusted_binary_version "${SHERPA_BIN_DIR}/sherpad")"
+    if [[ "${version}" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+        echo "${version}"
+    fi
+}
+
+# True when the update from INSTALLED_VERSION to SHERPA_VERSION crosses release $1: the installed
+# release is older than it and the target is it or newer.
+update_crosses() {
+    local release="$1"
+    version_newer_than "${release}" "${INSTALLED_VERSION}" &&
+        ! version_newer_than "${release}" "${SHERPA_VERSION}"
+}
+
+# Refuse, before anything changes, to update a server with a lab, running or down, when the
+# update moves the images its disks are built on into kind folders, or when INSTALLED_VERSION is
+# unknown. Labs on an update that gives the images to sherpa:kvm get a warning instead.
 check_no_labs() {
     local -a ids
     local lab_id
-    print_info "Checking that the server has no labs..."
+    print_info "Checking the server's labs..."
     mapfile -t ids < <(lab_ids)
-    if [ "${#ids[@]}" -gt 0 ]; then
-        print_error "The server has labs, running or down. Nothing was changed."
+    if [ "${#ids[@]}" -eq 0 ]; then
+        print_success "No labs"
+        return 0
+    fi
+    if [ -z "${INSTALLED_VERSION}" ] || update_crosses "${FIRST_RELEASE_WITH_KIND_FOLDERS}"; then
+        if [ -z "${INSTALLED_VERSION}" ]; then
+            print_error "The installed sherpad's version cannot be read, and the server has labs, running or down."
+        else
+            print_error "${SHERPA_VERSION} moves the images the labs' disks are built on, and the server has labs, running or down."
+        fi
+        print_error "Nothing was changed."
         for lab_id in "${ids[@]}"; do
             echo "  Lab ${lab_id}" >&2
         done
@@ -591,7 +631,16 @@ check_no_labs() {
         echo "\`sherpa server clean <lab ID>\`, then run this script again." >&2
         exit 1
     fi
-    print_success "No labs"
+    if update_crosses "${FIRST_RELEASE_WITH_KVM_IMAGES}"; then
+        print_warning "${SHERPA_VERSION} gives the images to sherpa:kvm, and the server has labs:"
+        for lab_id in "${ids[@]}"; do
+            echo "  Lab ${lab_id}" >&2
+        done
+        echo "libvirt gives these labs' base images back to sherpa:sherpa when they stop. Once they" >&2
+        echo "are destroyed, run \`sudo sherpad doctor --images\` again." >&2
+        return 0
+    fi
+    print_success "The server's labs are kept: ${SHERPA_VERSION} does not move their images"
 }
 
 ################################################################################
@@ -915,6 +964,11 @@ UNIT
 # The first release without the server's shared SSH key, which labs created before lab keys log
 # in to their nodes with.
 FIRST_RELEASE_WITHOUT_SERVER_KEY="v0.6.0"
+# The first release that keeps the images in kind folders, moved there from model folders on
+# its first start.
+FIRST_RELEASE_WITH_KIND_FOLDERS="v0.9.6"
+# The first release that gives the images to sherpa:kvm.
+FIRST_RELEASE_WITH_KVM_IMAGES="v0.9.8"
 SERVER_SSH_KEY_DIR="${SHERPA_BASE_DIR}/ssh"
 
 # Refuse, before it is installed, a new sherpad that cannot use this server's database. From
@@ -1068,7 +1122,7 @@ main() {
     check_curl_installed
     check_sherpa_installed
     check_legacy_database
-    check_no_labs
+    INSTALLED_VERSION="$(installed_sherpad_version)"
 
     # Determine target version
     if [ -n "$SHERPA_VERSION" ]; then
@@ -1076,6 +1130,8 @@ main() {
     else
         get_latest_version
     fi
+
+    check_no_labs
 
     # The base folder and the folders under it get their owners first, before any binary is
     # looked at, so no one but root can change what is in the base folder from here on.

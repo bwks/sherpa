@@ -252,7 +252,7 @@ Each case builds a database at the schema version that stored the value, upgrade
 
 ## `update_script`: the update script installs a release over a running server, or leaves the installed one in place
 
-**Statement:** the update script refuses, before it changes anything, a server with a lab, running or down; otherwise it fetches the release asked for, and pulls the router image it pins, while sherpad still runs, backs up the database and its key, replaces the binaries and starts sherpad again with the settings, accounts and data the server held, and when it cannot it says why and leaves, or puts back, the installed release's binaries, database and key, with sherpad running.
+**Statement:** the update script refuses, before it changes anything, a server with a lab, running or down, when the update moves the images into kind folders or the installed release cannot be told; otherwise it fetches the release asked for, and pulls the router image it pins, while sherpad still runs, backs up the database and its key, replaces the binaries and starts sherpad again with the settings, accounts and data the server held, and when it cannot it says why and leaves, or puts back, the installed release's binaries, database and key, with sherpad running.
 **Relied on by:** the admin. **Priority:** P0.
 
 | Case | What it shows | Level |
@@ -287,9 +287,12 @@ Each case builds a database at the schema version that stored the value, upgrade
 | 028 | `--version` with no value, or followed by another option, is an error that says so and shows the usage | unit (bats) |
 | 029 | The router image is pulled by the digest this release's install script pins and tagged with the name sherpad runs it by; a pull that fails stops the update | unit (bats) |
 | 030 | The router image is pulled before sherpad is stopped, also when there is nothing to update, and the closing summary names it by its digest (no test yet) | e2e (fresh VM) |
-| 031 | A server with a lab folder, whether the lab runs or is down, is refused naming each lab and how to destroy it, before anything is fetched, any folder changes or sherpad is stopped, whatever the installed and the asked-for release | unit (bats) |
-| 032 | A server with no labs folder, or one holding no lab's folder, passes that check | unit (bats) |
+| 031 | A server with a lab folder, whether the lab runs or is down, updating from a release older than 0.9.6 to 0.9.6 or later, is refused naming each lab and how to destroy it, before anything is fetched, any folder changes or sherpad is stopped | unit (bats) |
+| 032 | A server with no labs folder, or one holding no lab's folder, passes that check, whatever the installed and the asked-for release, and is given no warning | unit (bats) |
 | 033 | `libvirt-qemu` and `sherpa` are each added to the `kvm` group, through which QEMU reads the node images, only when not in it, before sherpad is stopped | unit (bats) |
+| 034 | A server with a lab passes that check when the installed release is 0.9.6 or later, or the asked-for release is older than 0.9.6 | unit (bats) |
+| 035 | A server with a lab whose installed sherpad reports no version, or one that is not a release's, is refused naming each lab before anything changes | unit (bats) |
+| 036 | A server with a lab updating from a release older than 0.9.8 to 0.9.8 or later passes, with a warning naming each lab and saying to run `sudo sherpad doctor --images` again once they are destroyed | unit (bats) |
 
 ## `uninstall_script`: the uninstall script removes the service and only the data it is told to
 
@@ -404,10 +407,10 @@ Retired: sherpad does not move image folders. Cases 001 to 009 are retired, and 
 
 | Case | What it shows | Level |
 |---|---|---|
-| 001 | Retired: no lab survives an update (`update_script_031`), so no Keycloak node has credentials saved without an administrator | — |
+| 001 | Retired: no lab built before 0.9.6 survives an update to 0.9.6 or later (`update_script_031`), so no Keycloak node has credentials saved without an administrator | — |
 | 002 | A lab CA saved with its subject in another order still issues node certificates that chain to it | unit |
-| 003 | Retired: no lab survives an update (`update_script_031`), so no node logs in as `sherpa` | — |
-| 004 | Retired: the update script refuses a server with a lab; see `update_script_031` | — |
+| 003 | Retired: no lab built before 0.9.6 survives an update to 0.9.6 or later (`update_script_031`), so no node logs in as `sherpa` | — |
+| 004 | Retired: the update script refuses a server with a lab built before 0.9.6; see `update_script_031` | — |
 
 ## `lab_folder_upgrade`: the CLI moves an older client's lab files into `.sherpa` before it uses the folder
 

@@ -368,8 +368,12 @@ At start, `daemon::image_folders::move_image_folders` renames each folder at
 into place `IMAGE_FOLDER_MODE` and each file in it `IMAGE_FILE_MODE` (`640`) and the image group
 with `doctor`'s walk (`doctor::set_image_modes`), which skips symlinks; a kind or version folder it makes is `775`, as
 above, and `blank_disk` and the folders it leaves keep their modes. It does not check for lab disks built on an image:
-the update script refuses a server with a lab, running or down (`check_no_labs`, which reads the
-lab folders in `/opt/sherpa/labs`). A version recorded as both a VM and a unikernel (`generic`)
+the update script refuses a server with a lab, running or down, when the installed sherpad is
+older than v0.9.6 and the target is v0.9.6 or later, or when the installed sherpad's version cannot
+be read (`check_no_labs`, which reads the lab folders in `/opt/sherpa/labs`). An update with labs
+from a release older than v0.9.8 to v0.9.8 or later warns that libvirt gives those labs' base
+images back to `sherpa:sherpa` when they stop, so `sherpad doctor --images` is run again once
+they are destroyed. A version recorded as both a VM and a unikernel (`generic`)
 has each image's file moved into its own kind's folder. What it cannot place stays where it is
 and is logged: a folder with no VM or unikernel row, an entry that is not a folder or is a link,
 a folder whose destination is there, and an entry of the images folder that is neither a model's
