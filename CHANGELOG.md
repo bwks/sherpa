@@ -2,11 +2,28 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [0.9.8] - 2026-12-01
 
 ### Upgrade notes
 
 - **Run `sudo sherpad doctor --images` once after updating.** Every file under `/opt/sherpa/images` is now owned by `sherpa` with group `kvm`, mode `640`, and QEMU reads images through the `kvm` group: libvirt no longer changes the owner of an image while a VM uses it. The update script adds `libvirt-qemu` and `sherpa` to `kvm` when either is not in it. `doctor --images` gives every image file, including those libvirt left owned by `libvirt-qemu`, back to `sherpa:kvm` and sets the modes. Image files you copy onto the server by hand need the same owner and mode: `sudo install -o sherpa -g kvm -m 640 <file> <path>`, or run `doctor --images` after copying.
+
+### Bug Fixes
+
+- Add libvirt-qemu and sherpa to kvm when missing (#1005) by @bwks ([9355470](https://github.com/bwks/sherpa/commit/9355470a0f17bc71e14bd13d1299dc555466b2e1))
+- Sherpa owns image files and libvirt never relabels them (#1005) by @bwks ([caccd04](https://github.com/bwks/sherpa/commit/caccd049de484a80535da7149758609a521e3d01))
+
+### Documentation
+
+- Image files are sherpa:kvm 640 and never relabelled (#1005) by @bwks ([da506a6](https://github.com/bwks/sherpa/commit/da506a6f3618738494deb00e3014b84743532e8d))
+
+### Refactor
+
+- Rust decides a disk file's relabel; disk_source.jinja renders it (#1005) by @bwks ([1470f2c](https://github.com/bwks/sherpa/commit/1470f2c36f39fd53d5b6f07cd1bd7cfe8af74fb7), [7c1ba94](https://github.com/bwks/sherpa/commit/7c1ba9452ba0de8773294308da7548a3346b8fb6), [7f4708d](https://github.com/bwks/sherpa/commit/7f4708d7e94abff0466cc25d44a1e41155756849))
+
+### Testing
+
+- Seed installs image files sherpa:kvm 640 (#1005) by @bwks ([deb436b](https://github.com/bwks/sherpa/commit/deb436b5340fff9c604b94a8cd2f5760433be16e))
 
 ## [0.9.7] - 2026-11-30
 
