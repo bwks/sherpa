@@ -19,12 +19,16 @@ use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
+#[cfg(test)]
+use nix::unistd::getgroups;
+use nix::unistd::{Gid, Group, Uid, User, chown};
 use shared::data::{NodeKind, NodeModel};
-use shared::konst::SHERPA_IMAGES_PATH;
+use shared::konst::{SHERPA_IMAGES_PATH, SHERPA_USERNAME};
 use tracing::instrument;
 
 use crate::konst::{
-    ABOOT_ISO_VERSION, IMAGE_FILE_MODE, IMAGE_FOLDER_MODE, SANDBOX_STORE_DIR, SHERPA_BLANK_DISK_DIR,
+    ABOOT_ISO_VERSION, IMAGE_FILE_MODE, IMAGE_FOLDER_MODE, IMAGE_GROUP, SANDBOX_STORE_DIR,
+    SHERPA_BLANK_DISK_DIR,
 };
 
 /// Suffix of the file an image is written to before it is renamed into place.
@@ -62,26 +66,96 @@ impl ImageKind {
     }
 }
 
+/// Who owns a file under the images folder: its user, kept as it is when `None`, and its group.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ImageOwner {
+    pub(crate) user: Option<Uid>,
+    pub(crate) group: Gid,
+}
+
+impl ImageOwner {
+    /// The `sherpa` user and the group `group`.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the user or the group cannot be looked up or does not exist.
+    pub(crate) fn sherpa(group: &str) -> Result<Self> {
+        let user = User::from_name(SHERPA_USERNAME)
+            .with_context(|| format!("Cannot look up user '{SHERPA_USERNAME}'"))?
+            .with_context(|| format!("User '{SHERPA_USERNAME}' does not exist"))?;
+        Ok(Self {
+            user: Some(user.uid),
+            group: group_id(group)?,
+        })
+    }
+
+    /// Give `path` this owner.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the owner cannot be changed.
+    pub(crate) fn apply(self, path: &Path) -> Result<()> {
+        chown(path, self.user, Some(self.group))
+            .with_context(|| format!("Failed to set the owner of {}", path.display()))
+    }
+}
+
+/// The ID of group `name`.
+fn group_id(name: &str) -> Result<Gid> {
+    Ok(Group::from_name(name)
+        .with_context(|| format!("Cannot look up group '{name}'"))?
+        .with_context(|| format!("Group '{name}' does not exist"))?
+        .gid)
+}
+
 /// Where images live. The lab disks built on them are found through libvirt
 /// ([`BackedVolumes`](crate::services::image_lifecycle::BackedVolumes)).
 #[derive(Debug, Clone)]
 pub(crate) struct ImagePaths {
     pub images: PathBuf,
+    pub group: String,
 }
 
 impl ImagePaths {
     /// The paths of an installed server.
     pub(crate) fn installed() -> Self {
-        Self {
-            images: PathBuf::from(SHERPA_IMAGES_PATH),
-        }
+        Self::at(SHERPA_IMAGES_PATH)
     }
 
-    /// The paths of the images folder `images`.
+    /// The paths of the images folder `images`, whose files have group [`IMAGE_GROUP`].
     pub(crate) fn at(images: impl Into<PathBuf>) -> Self {
         Self {
             images: images.into(),
+            group: IMAGE_GROUP.to_owned(),
         }
+    }
+
+    /// The paths of the images folder `images`, whose files get a group of the test process
+    /// other than its effective group, the group a new file has, so a test sees the change.
+    #[cfg(test)]
+    pub(crate) fn of_process(images: impl Into<PathBuf>) -> Self {
+        let group = getgroups()
+            .unwrap()
+            .into_iter()
+            .find(|group| *group != Gid::effective())
+            .expect("the test user is in a group besides its own");
+        Self {
+            images: images.into(),
+            group: Group::from_gid(group).unwrap().unwrap().name,
+        }
+    }
+
+    /// The owner sherpad gives a file it writes to the images folder: the image group, keeping
+    /// the file's user.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the group cannot be looked up or does not exist.
+    pub(crate) fn owner(&self) -> Result<ImageOwner> {
+        Ok(ImageOwner {
+            user: None,
+            group: group_id(&self.group)?,
+        })
     }
 
     /// The folder of one kind of a model's images: `IMAGES/<model>/<kind>`.
@@ -254,15 +328,16 @@ impl StagedDisk {
         Ok(copied)
     }
 
-    /// Give the complete partial file `IMAGE_FILE_MODE`, rename it onto the destination and make
-    /// the rename durable.
+    /// Give the complete partial file `owner` and `IMAGE_FILE_MODE`, rename it onto the
+    /// destination and make the rename durable.
     ///
     /// # Errors
     ///
-    /// Fails when the mode cannot be set or the rename or the directory sync fails; the partial
-    /// file is then removed.
+    /// Fails when the owner or the mode cannot be set or the rename or the directory sync fails;
+    /// the partial file is then removed.
     #[instrument(level = "debug", skip(self), fields(destination = %self.destination.display()))]
-    pub(crate) fn place(self) -> Result<PlacedDisk> {
+    pub(crate) fn place(self, owner: ImageOwner) -> Result<PlacedDisk> {
+        owner.apply(&self.partial)?;
         fs::set_permissions(&self.partial, Permissions::from_mode(IMAGE_FILE_MODE))
             .with_context(|| format!("Failed to set the mode of {}", self.partial.display()))?;
         let replaced = self.destination.exists();
@@ -384,7 +459,9 @@ mod tests {
         assert_eq!(staged.copy_from(&source).unwrap(), 11);
         assert!(!destination.exists(), "visible before it was placed");
 
-        let placed = staged.place().unwrap();
+        let placed = staged
+            .place(ImagePaths::of_process(dir.path()).owner().unwrap())
+            .unwrap();
         assert_eq!(placed.path(), destination);
         assert_eq!(fs::read(&destination).unwrap(), b"image bytes");
         assert_eq!(entries(dir.path()), ["source.qcow2", "virtioa.qcow2"]);
@@ -410,7 +487,10 @@ mod tests {
         let staged = StagedDisk::new(&destination);
         fs::write(staged.partial_path(), b"whole image").unwrap();
 
-        staged.place().unwrap().discard();
+        staged
+            .place(ImagePaths::of_process(dir.path()).owner().unwrap())
+            .unwrap()
+            .discard();
 
         assert_eq!(fs::read(&destination).unwrap(), b"whole image");
     }

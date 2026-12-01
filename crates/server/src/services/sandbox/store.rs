@@ -23,7 +23,7 @@ use tracing::instrument;
 use shared::data::{NodeModel, StatusKind};
 use template::{FlatcarDomain, store_vm_ignition_json};
 
-use super::create::{DomainDisk, SandboxHost, pool_path, start_domain};
+use super::create::{DomainDisk, SandboxHost, disk_file, pool_path, qcow2_base, start_domain};
 use super::guest::write_config_drive;
 use super::status::{Status, StatusWatch};
 use crate::daemon::storage::restrict_dir;
@@ -31,7 +31,7 @@ use crate::konst::{
     CONSOLE_GROUP, CONSOLE_LAB_DIR_MODE, IMAGE_FILE_MODE, SANDBOX_STORE_FILENAME,
     SHERPA_SANDBOX_RUN_DIR,
 };
-use crate::services::image_store::{ImageKind, ImagePaths};
+use crate::services::image_store::{ImageKind, ImageOwner, ImagePaths};
 
 /// The size of a Docker store: the image, and what each node of it writes.
 const STORE_DISK_GB: u16 = 32;
@@ -272,10 +272,15 @@ async fn make_store(host: &SandboxHost, base: &str, image: &str, store: &Store) 
         memory: STORE_VM_MEMORY_MIB,
         vcpus: STORE_VM_VCPUS,
         qemu_bin: host.qemu_bin.clone(),
-        disk: disk.clone(),
-        config_drive,
+        disk: disk_file(&disk),
+        base: qcow2_base(base),
+        config_drive: disk_file(&config_drive),
     }
-    .store_vm(docker_disk.clone(), archive, status_socket.clone())
+    .store_vm(
+        disk_file(&docker_disk),
+        disk_file(&archive),
+        status_socket.clone(),
+    )
     .render()
     .with_context(|| format!("Cannot render the domain of VM {vm}"))?;
     let disks = vec![
@@ -315,13 +320,15 @@ async fn make_store(host: &SandboxHost, base: &str, image: &str, store: &Store) 
 /// Move the finished store `partial` to `destination` in the images folder `paths`, making its
 /// folders with the image folder mode: renamed when sherpad owns it and it is on the same filesystem,
 /// and otherwise copied next to `destination` and renamed onto it, so the store is never seen
-/// half written. The store has an imported image's mode. A copy leaves `partial` for the caller
-/// to remove.
+/// half written. The store has an imported image's group and mode. A copy leaves `partial` for
+/// the caller to remove.
 ///
 /// # Errors
 ///
-/// Fails when a folder cannot be made, or the store cannot be renamed or copied.
+/// Fails when the image group cannot be found, a folder cannot be made, or the store cannot be
+/// given its group, renamed or copied.
 async fn place_store(paths: &ImagePaths, partial: &Path, destination: &Path) -> Result<()> {
+    let image_owner = paths.owner()?;
     let folder = destination
         .parent()
         .with_context(|| format!("{} has no folder", destination.display()))?;
@@ -332,6 +339,7 @@ async fn place_store(paths: &ImagePaths, partial: &Path, destination: &Path) -> 
         .uid()
         == geteuid().as_raw();
     if owned {
+        image_owner.apply(partial)?;
         fs::set_permissions(partial, Permissions::from_mode(IMAGE_FILE_MODE))
             .await
             .with_context(|| format!("Cannot set the mode of {}", partial.display()))?;
@@ -352,30 +360,37 @@ async fn place_store(paths: &ImagePaths, partial: &Path, destination: &Path) -> 
             }
         }
     }
-    copy_store(partial, destination).await?;
+    copy_store(partial, destination, image_owner).await?;
     tracing::info!(store = %destination.display(), owned, "Copied the Docker store to its folder");
     Ok(())
 }
 
-/// Copy the store `partial` to a file next to `destination`, give it an imported image's mode,
-/// write it to disk and rename it onto `destination`, removing the copy when a step fails.
-async fn copy_store(partial: &Path, destination: &Path) -> Result<()> {
+/// Copy the store `partial` to a file next to `destination`, give it `owner` and an imported
+/// image's mode, write it to disk and rename it onto `destination`, removing the copy when a step
+/// fails.
+async fn copy_store(partial: &Path, destination: &Path, owner: ImageOwner) -> Result<()> {
     let mut copy = destination.as_os_str().to_owned();
     copy.push(COPY_SUFFIX);
     let copy = PathBuf::from(copy);
-    let copied = write_copy(partial, &copy, destination).await;
+    let copied = write_copy(partial, &copy, destination, owner).await;
     if copied.is_err() {
         let _ = fs::remove_file(&copy).await;
     }
     copied
 }
 
-/// Copy `partial` to `copy` with an imported image's mode, write it to disk, and rename it onto
-/// `destination`.
-async fn write_copy(partial: &Path, copy: &Path, destination: &Path) -> Result<()> {
+/// Copy `partial` to `copy` with `owner` and an imported image's mode, write it to disk, and
+/// rename it onto `destination`.
+async fn write_copy(
+    partial: &Path,
+    copy: &Path,
+    destination: &Path,
+    owner: ImageOwner,
+) -> Result<()> {
     fs::copy(partial, copy)
         .await
         .with_context(|| format!("Cannot copy {} to {}", partial.display(), copy.display()))?;
+    owner.apply(copy)?;
     fs::set_permissions(copy, Permissions::from_mode(IMAGE_FILE_MODE))
         .await
         .with_context(|| format!("Cannot set the mode of {}", copy.display()))?;
@@ -459,6 +474,11 @@ mod tests {
     use crate::konst::{IMAGE_FOLDER_MODE, UNIX_SOCKET_PATH_MAX};
     use crate::services::sandbox::remove_unfinished_builds;
 
+    /// The image owner of the test process's group.
+    fn test_owner() -> ImageOwner {
+        ImagePaths::of_process("/images").owner().unwrap()
+    }
+
     /// The mode bits of `path`.
     fn mode(path: &Path) -> u32 {
         std_fs::metadata(path).unwrap().permissions().mode() & 0o7777
@@ -516,13 +536,17 @@ mod tests {
         std_fs::set_permissions(&partial, Permissions::from_mode(0o600)).unwrap();
         let destination = root.path().join("arista_eos/sandbox/1/virtiob.qcow2");
 
-        place_store(&ImagePaths::at(root.path()), &partial, &destination)
-            .await
-            .unwrap();
+        let paths = ImagePaths::of_process(root.path());
+
+        place_store(&paths, &partial, &destination).await.unwrap();
 
         assert_eq!(std_fs::read(&destination).unwrap(), b"store");
         assert!(!partial.exists());
-        assert_eq!(mode(&destination), IMAGE_FILE_MODE);
+        assert_eq!(mode(&destination), 0o640);
+        assert_eq!(
+            std_fs::metadata(&destination).unwrap().gid(),
+            paths.owner().unwrap().group.as_raw()
+        );
         for folder in ["arista_eos/sandbox/1", "arista_eos/sandbox", "arista_eos"] {
             assert_eq!(
                 mode(&root.path().join(folder)),
@@ -542,7 +566,9 @@ mod tests {
         std_fs::create_dir_all(&folder).unwrap();
         let destination = folder.join(SANDBOX_STORE_FILENAME);
 
-        copy_store(&partial, &destination).await.unwrap();
+        copy_store(&partial, &destination, test_owner())
+            .await
+            .unwrap();
 
         assert_eq!(std_fs::read(&destination).unwrap(), b"store");
         assert_eq!(mode(&destination), IMAGE_FILE_MODE);
@@ -553,7 +579,7 @@ mod tests {
         );
         assert!(partial.is_file(), "the caller removes the pool volume");
         assert!(
-            copy_store(&root.path().join("missing"), &destination)
+            copy_store(&root.path().join("missing"), &destination, test_owner())
                 .await
                 .is_err()
         );

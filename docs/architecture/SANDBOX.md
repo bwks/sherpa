@@ -265,15 +265,15 @@ sequenceDiagram
   `sherpa-store.MODEL.VERSION`: a Flatcar VM with no NICs and no console, on an overlay of the
   base image, with an empty 32 GiB `sherpa-store.MODEL.VERSION.qcow2.part` as its Docker disk,
   which its Ignition formats, and the archive as a read-only raw disk with serial
-  `sherpa-image`. The `.part` is created for sherpad's user and group with mode `0660`, an
+  `sherpa-image`. The `.part` is created for sherpad's user and group with mode `0640`, an
   imported image's (`sandbox_099`); libvirt hands it to QEMU while the VM runs and gives it back
   when it stops. `sherpa-store.service` runs `docker load` from that disk, reports `loaded`, and
   powers the VM off. sherpad waits for the report, then for the domain to stop, and removes the
   VM, its disk, its config drive and the archive. The user sees a progress message while a
   store is made, and another while waiting for a store another operation is making.
 - **Placed.** sherpad makes each missing folder of `IMAGES/MODEL/sandbox/VERSION/` with mode
-  `0775`, `IMAGE_FOLDER_MODE`, and renames the `.part` into it as `virtiob.qcow2` with mode
-  `0660`, the modes `sherpad doctor` sets (`sandbox_106`). When it does not own the `.part` or
+  `0775`, `IMAGE_FOLDER_MODE`, and renames the `.part` into it as `virtiob.qcow2` with group
+  `kvm` and mode `0640`, the owner and modes `sherpad doctor` sets (`sandbox_106`). When it does not own the `.part` or
   the folder is on another filesystem, it copies the `.part` to `virtiob.qcow2.part` beside it,
   writes it to disk and renames that onto `virtiob.qcow2` (`sandbox_107`), then deletes the pool
   volume. A store that exists is complete.
@@ -287,7 +287,9 @@ sequenceDiagram
   socket is named by a hash of the build's name, `store-HASH.status`, as a version is too long
   for a socket path.
 - **Used.** A sandbox's Docker disk is `NODE-LAB-docker.qcow2`, a qcow2 overlay on the store,
-  mounted at `/var/lib/docker` with `noinit_itable`.
+  mounted at `/var/lib/docker` with `noinit_itable`. The domain names the store, and the base
+  image behind the sandbox's disk, as backing stores that libvirt never relabels, so both stay
+  `sherpa:kvm` while the sandbox runs (see [image folders](SERVER.md#image-folders), `image_owner_003`).
 - **Kept and removed.** Stores belong to no lab: destroy never deletes one (`sandbox_037`).
   Importing or pulling the container version again, or deleting it, removes its
   `sandbox/VERSION/` folder, and `sandbox/` with the model's last store

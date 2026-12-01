@@ -2,7 +2,7 @@ use askama::Template;
 
 use shared::data::{
     BiosTypes, ConnectionTypes, CpuArchitecture, CpuModels, CpuTopology, DiskBuses, DiskCache,
-    DiskDevices, DiskDrivers, DiskFormats, DiskIo, DiskTargets, Interface, InterfaceType,
+    DiskDevices, DiskDrivers, DiskFile, DiskFormats, DiskIo, DiskTargets, Interface, InterfaceType,
     MachineType, NodeBootDisk, NodeCpu, NodeDisk, NodeInterfaces, NodeNuma, NumaMemoryMode,
     QemuCommand, WatchdogAction,
 };
@@ -32,7 +32,11 @@ fn base_domain_template() -> DomainTemplate {
             disk_device: DiskDevices::File,
             driver_name: DiskDrivers::Qemu,
             driver_format: DiskFormats::Qcow2,
-            src_file: "/opt/sherpa/labs/a10736e8/dev01.qcow2".to_string(),
+            source: DiskFile {
+                path: "/opt/sherpa/labs/a10736e8/dev01.qcow2".to_string(),
+                relabel: true,
+            },
+            backing: None,
             target_dev: DiskTargets::Vda,
             target_bus: DiskBuses::Virtio,
             serial: None,

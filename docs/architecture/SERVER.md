@@ -336,17 +336,37 @@ move below or a sandbox store build makes it, is made by `ImagePaths::make_folde
 `IMAGE_FOLDER_MODE` (`775`) at once, whatever the umask; a folder that is there is left as it is.
 `sandbox` and `aboot_iso` are refused as image versions (`validate_image_version`). Import and
 download write into the kind's version folder, and `StagedDisk::place` gives the file they write
-`IMAGE_FILE_MODE` before it is renamed into place, so a fresh image has the modes
-`sherpad doctor --images` sets; delete removes the image's file, then its version
+the image group, `IMAGE_GROUP` (`kvm`), and `IMAGE_FILE_MODE` (`640`) before it is renamed into
+place, so a fresh image has the owner and modes `sherpad doctor --images` sets; delete removes the image's file, then its version
 folder and its kind folder each once empty, so another kind's files are never touched. The scan
 walks `IMAGES/<model>/<kind>/<version>/` and adopts from each kind folder only that kind's file,
 skipping symlinks and `aboot_iso`.
 
+Every file under the images folder is `sherpa:kvm`, `640`, the blank disk templates `400`.
+sherpad, as `sherpa`, replaces, moves and deletes them, and QEMU, which runs as `libvirt-qemu`, a
+member of `kvm`, reads them through the group. libvirt's DAC driver gives each file a running
+domain opens, its whole backing chain included, to `libvirt-qemu`, and gives it back only when
+the last domain using it stops, so a crash of libvirtd or of the host would leave an image that
+`sherpa` cannot change. A domain therefore names each file under the images folder it opens with
+`<seclabel model='dac' relabel='no'/>`, and libvirt leaves that file as it is: the base image
+behind a VM's boot overlay, and a sandbox's base image and Docker store behind its two overlays.
+The overlay's base is given in the domain XML as its `<backingStore>`, which libvirt uses
+instead of probing the overlay's header, and AppArmor's `virt-aa-helper` reads it there to let
+QEMU read the base. Which file libvirt relabels is decided in Rust: `shared::data::DiskFile::new`
+sets `relabel` to false for a path under the images folder, `NodeDisk` carries a `DiskFile` for
+its source and a `DiskBacking` for an overlay's base, and `libvirt/disk_source.jinja` writes
+the `<source>` of the disk and of its `<backingStore>`, each with the seclabel when its `DiskFile`
+has `relabel` false. The disks in
+the storage pool, overlays and copies, are relabelled by libvirt. `sherpad doctor --images`, run
+as root, gives every file under the images folder back to `sherpa:kvm` with its mode
+(`doctor::set_image_modes`, `fchownat` without following a symlink), and the install and update
+scripts put `libvirt-qemu` and `sherpa` in `kvm` when either is not in it (`ensure_kvm_members`).
+
 At start, `daemon::image_folders::move_image_folders` renames each folder at
 `IMAGES/<model>/<version>/` into the kind folder its `node_image` rows name, and `aboot_iso` into
-`arista_eos/virtual_machine/`. It moves by rename, so owners stay, then gives each folder it moved
-into place `IMAGE_FOLDER_MODE` and each file in it `IMAGE_FILE_MODE` (`660`) with `doctor`'s walk
-(`doctor::set_image_modes`), which skips symlinks; a kind or version folder it makes is `775`, as
+`arista_eos/virtual_machine/`. It moves by rename, so users stay, then gives each folder it moved
+into place `IMAGE_FOLDER_MODE` and each file in it `IMAGE_FILE_MODE` (`640`) and the image group
+with `doctor`'s walk (`doctor::set_image_modes`), which skips symlinks; a kind or version folder it makes is `775`, as
 above, and `blank_disk` and the folders it leaves keep their modes. It does not check for lab disks built on an image:
 the update script refuses a server with a lab, running or down (`check_no_labs`, which reads the
 lab folders in `/opt/sherpa/labs`). A version recorded as both a VM and a unikernel (`generic`)

@@ -644,6 +644,26 @@ path_has_no_symlink() {
     done
 }
 
+# Put libvirt-qemu, the user QEMU runs as, and sherpa, which owns the node images, in the kvm
+# group, through which QEMU reads the images, when either is not in it.
+ensure_kvm_members() {
+    if ! getent group kvm >/dev/null 2>&1; then
+        print_warning "Group kvm not found: QEMU cannot read the node images"
+        return 0
+    fi
+    local user
+    for user in libvirt-qemu sherpa; do
+        if ! id -u "${user}" >/dev/null 2>&1; then
+            print_warning "User ${user} not found: not added to group kvm"
+        elif id -nG "${user}" | tr ' ' '\n' | grep -qx kvm; then
+            print_info "${user} is in group kvm"
+        else
+            usermod -aG kvm "${user}"
+            print_success "Added ${user} to group kvm"
+        fi
+    done
+}
+
 # Make the base folder and the folders under it root's or sherpa's, with their modes, and create
 # those that are missing. Only these folders change, never what is in them. The base folder is
 # made root's first, so no one else can put a link in it between the check and the change.
@@ -1060,6 +1080,7 @@ main() {
     # The base folder and the folders under it get their owners first, before any binary is
     # looked at, so no one but root can change what is in the base folder from here on.
     secure_server_folders
+    ensure_kvm_members
 
     # Check if any binary needs updating
     local needs_update=false

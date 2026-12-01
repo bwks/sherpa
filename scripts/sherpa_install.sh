@@ -468,6 +468,26 @@ setup_sherpa_user() {
     fi
 }
 
+# Put libvirt-qemu, the user QEMU runs as, and sherpa, which owns the node images, in the kvm
+# group, through which QEMU reads the images, when either is not in it.
+ensure_kvm_members() {
+    if ! getent group kvm >/dev/null 2>&1; then
+        print_warning "Group kvm not found: QEMU cannot read the node images"
+        return 0
+    fi
+    local user
+    for user in libvirt-qemu sherpa; do
+        if ! id -u "${user}" >/dev/null 2>&1; then
+            print_warning "User ${user} not found: not added to group kvm"
+        elif id -nG "${user}" | tr ' ' '\n' | grep -qx kvm; then
+            print_info "${user} is in group kvm"
+        else
+            usermod -aG kvm "${user}"
+            print_success "Added ${user} to group kvm"
+        fi
+    done
+}
+
 ################################################################################
 # Directory Setup
 ################################################################################
@@ -1273,6 +1293,7 @@ main() {
     configure_transparent_hugepages
     install_docker
     setup_sherpa_user
+    ensure_kvm_members
     setup_directories
     ensure_blank_disks
     pull_sherpa_router_image

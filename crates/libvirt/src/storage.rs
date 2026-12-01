@@ -21,8 +21,8 @@ use crate::names::is_lab_volume;
 use crate::size::gib_to_bytes;
 
 /// Mode of a blank volume made to be moved to the images folder: an imported image's, which its
-/// owner and group read and write.
-const OWNED_VOLUME_MODE: &str = "0660";
+/// owner reads and writes and its group reads.
+const OWNED_VOLUME_MODE: &str = "0640";
 
 /// The user and group a volume is created for, by their IDs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -257,7 +257,7 @@ pub fn overlay_on_image<'a>(
 }
 
 /// Create an empty sparse QCOW2 disk of `size_gb` GiB at `dst`, owned by `owner` with mode
-/// `0660`, never changing an existing destination. libvirt hands the disk to QEMU while a domain
+/// `0640`, never changing an existing destination. libvirt hands the disk to QEMU while a domain
 /// runs on it and gives it back to `owner` when the domain stops.
 ///
 /// # Errors
@@ -351,7 +351,7 @@ mod tests {
   <target>
     <path>/opt/sherpa/libvirt/images/sherpa-docker-store.partial.qcow2</path>
     <format type='qcow2'/>
-    <permissions><mode>0660</mode><owner>997</owner><group>987</group></permissions>
+    <permissions><mode>0640</mode><owner>997</owner><group>987</group></permissions>
   </target>
 </volume>"
         );

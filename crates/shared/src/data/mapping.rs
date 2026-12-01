@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use serde_derive::{Deserialize, Serialize};
 
 use super::disk::{
@@ -13,12 +15,37 @@ pub struct CloneDisk {
     pub method: DiskImageCloneMethod,
 }
 
+/// A file a domain disk opens, and whether libvirt relabels it.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct DiskFile {
+    pub path: String,
+    pub relabel: bool,
+}
+
+impl DiskFile {
+    /// The file at `path`, which libvirt relabels unless it is under the images folder `images`.
+    #[must_use]
+    pub fn new(path: impl Into<String>, images: &Path) -> Self {
+        let path = path.into();
+        let relabel = !Path::new(&path).starts_with(images);
+        Self { path, relabel }
+    }
+}
+
+/// The base an overlay disk is backed by.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct DiskBacking {
+    pub file: DiskFile,
+    pub format: DiskFormats,
+}
+
 #[derive(Debug, Deserialize, Serialize)]
 pub struct NodeDisk {
     pub disk_device: DiskDevices,
     pub driver_name: DiskDrivers,
     pub driver_format: DiskFormats,
-    pub src_file: String,
+    pub source: DiskFile,
+    pub backing: Option<DiskBacking>,
     pub target_dev: DiskTargets,
     pub target_bus: DiskBuses,
     pub serial: Option<String>,

@@ -32,7 +32,9 @@ use crate::services::image_lifecycle::{
     BackedVolumes, ensure_image_has_no_overlays, ensure_store_has_no_overlays, image_model_kind,
     lock_image, remove_sandbox_store,
 };
-use crate::services::image_store::{ExistingDisk, ImageKind, ImagePaths, PlacedDisk, StagedDisk};
+use crate::services::image_store::{
+    ExistingDisk, ImageKind, ImageOwner, ImagePaths, PlacedDisk, StagedDisk,
+};
 use crate::services::progress::ProgressSender;
 use crate::validate::{validate_image_scan, validate_image_version};
 
@@ -337,13 +339,14 @@ async fn copy_disk_into_place(
         StatusKind::Progress,
     );
     tracing::info!(src = %request.src, dest = %version_disk.display(), "Copying image");
+    let owner = paths.owner()?;
     let staged = StagedDisk::new(version_disk);
     let source = PathBuf::from(&request.src);
     // The blocking task owns the stage, so a cancelled request still removes the partial file
     // once the copy stops.
     let placed = task::spawn_blocking(move || {
         staged.copy_from(&source)?;
-        staged.place()
+        staged.place(owner)
     })
     .await
     .context("The image copy task failed")??;
@@ -940,8 +943,8 @@ fn talos_image_url(schematic_id: &str, version: &str) -> String {
     format!("{TALOS_IMAGE_FACTORY_URL}/image/{schematic_id}/v{version}/nocloud-amd64.qcow2")
 }
 
-/// Stream a download into a staging file for `dest`, rename it into place, and return the placed
-/// image and its size.
+/// Stream a download into a staging file for `dest`, give it `owner`, rename it into place, and
+/// return the placed image and its size.
 ///
 /// The rename happens only when the whole body arrived and matches what the source says the image
 /// is: its declared length and its published SHA-256, when it gives them. A download that is
@@ -950,6 +953,7 @@ fn talos_image_url(schematic_id: &str, version: &str) -> String {
 async fn write_download<S, B, E>(
     mut body: S,
     dest: &Path,
+    owner: ImageOwner,
     source: &SourceImage,
     progress: &ProgressSender,
 ) -> Result<(PlacedDisk, u64)>
@@ -1002,7 +1006,7 @@ where
             });
         }
     }
-    let placed = task::spawn_blocking(move || staged.place())
+    let placed = task::spawn_blocking(move || staged.place(owner))
         .await
         .context("The image rename task failed")??;
     Ok((placed, downloaded))
@@ -1089,6 +1093,7 @@ async fn download_disk_image(
         .with_context(|| format!("{} is a container image, which has no disk", request.model))?;
     let version_dir = paths.disk_version_dir(request.model, kind, &request.version)?;
     let version_disk = version_dir.join(filename);
+    let owner = paths.owner()?;
     paths.make_folder(&version_dir)?;
 
     let download_url = &download.url;
@@ -1128,8 +1133,14 @@ async fn download_disk_image(
                 ),
                 StatusKind::Progress,
             );
-            let (placed, downloaded) =
-                write_download(response.bytes_stream(), &version_disk, &source, progress).await?;
+            let (placed, downloaded) = write_download(
+                response.bytes_stream(),
+                &version_disk,
+                owner,
+                &source,
+                progress,
+            )
+            .await?;
             tracing::info!(path = %placed.path().display(), "Download complete");
             let _ = progress.send_status(
                 format!("Download complete: {} MB", megabytes(downloaded)),
@@ -1184,12 +1195,12 @@ mod tests {
     use shared::konst::{UNIKERNEL_DISK_FILENAME, UNIKERNEL_KERNEL_FILENAME, VM_DISK_FILENAME};
     use std::fs;
     use std::io;
-    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
     use tokio::net::TcpListener;
     use tokio::sync::mpsc;
 
     use crate::api::errors::ApiError;
-    use crate::konst::{IMAGE_FILE_MODE, IMAGE_FOLDER_MODE};
+    use crate::konst::IMAGE_FOLDER_MODE;
 
     /// The permission bits of `path`.
     fn mode(path: &Path) -> u32 {
@@ -1199,6 +1210,10 @@ mod tests {
     fn quiet_progress() -> ProgressSender {
         let (tx, _rx) = mpsc::unbounded_channel();
         ProgressSender::new(tx)
+    }
+
+    fn test_owner() -> ImageOwner {
+        ImagePaths::of_process("/images").owner().unwrap()
     }
 
     fn declared(len: u64) -> SourceImage {
@@ -1218,9 +1233,10 @@ mod tests {
         let dest = dir.path().join("disk.qcow2");
         let body = chunks(vec![Ok(b"abc".to_vec()), Ok(b"def".to_vec())]);
 
-        let (placed, size) = write_download(body, &dest, &declared(6), &quiet_progress())
-            .await
-            .unwrap();
+        let (placed, size) =
+            write_download(body, &dest, test_owner(), &declared(6), &quiet_progress())
+                .await
+                .unwrap();
 
         assert_eq!(size, 6);
         assert_eq!(placed.path(), dest);
@@ -1238,9 +1254,15 @@ mod tests {
         ]);
 
         assert!(
-            write_download(body, &dest, &SourceImage::default(), &quiet_progress())
-                .await
-                .is_err()
+            write_download(
+                body,
+                &dest,
+                test_owner(),
+                &SourceImage::default(),
+                &quiet_progress()
+            )
+            .await
+            .is_err()
         );
 
         assert!(!dest.exists());
@@ -1253,7 +1275,7 @@ mod tests {
         let dest = dir.path().join("disk.qcow2");
         let body = chunks(vec![Ok(b"abc".to_vec())]);
 
-        let error = write_download(body, &dest, &declared(10), &quiet_progress())
+        let error = write_download(body, &dest, test_owner(), &declared(10), &quiet_progress())
             .await
             .unwrap_err();
 
@@ -1357,7 +1379,7 @@ mod tests {
     fn test_paths(root: &Path) -> ImagePaths {
         let images = root.join("images");
         fs::create_dir_all(&images).unwrap();
-        ImagePaths::at(images)
+        ImagePaths::of_process(images)
     }
 
     /// A storage pool of these volumes, for tests.
@@ -1505,7 +1527,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn image_import_035_an_imported_file_is_660() {
+    async fn image_import_035_an_imported_file_is_640_with_the_image_group() {
         let root = tempfile::tempdir().unwrap();
         let paths = test_paths(root.path());
         let source = root.path().join("source.qcow2");
@@ -1515,7 +1537,12 @@ mod tests {
 
         import_disk(&database, &paths, &source, "1").await.unwrap();
 
-        assert_eq!(mode(&disk_path(&paths, "1")), IMAGE_FILE_MODE);
+        let disk = disk_path(&paths, "1");
+        assert_eq!(mode(&disk), 0o640);
+        assert_eq!(
+            fs::metadata(&disk).unwrap().gid(),
+            paths.owner().unwrap().group.as_raw()
+        );
     }
 
     #[tokio::test]
@@ -1731,7 +1758,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn image_download_018_a_downloaded_file_is_660() {
+    async fn image_download_018_a_downloaded_file_is_640_with_the_image_group() {
         let root = tempfile::tempdir().unwrap();
         let paths = test_paths(root.path());
         let url = serve_image(b"whole image", true).await;
@@ -1739,7 +1766,12 @@ mod tests {
 
         download_disk(&database, &paths, url, None).await.unwrap();
 
-        assert_eq!(mode(&disk_path(&paths, "1")), IMAGE_FILE_MODE);
+        let disk = disk_path(&paths, "1");
+        assert_eq!(mode(&disk), 0o640);
+        assert_eq!(
+            fs::metadata(&disk).unwrap().gid(),
+            paths.owner().unwrap().group.as_raw()
+        );
     }
 
     #[tokio::test]

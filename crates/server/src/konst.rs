@@ -14,8 +14,12 @@ pub(crate) const SANDBOX_STORE_FILENAME: &str = "virtiob.qcow2";
 /// Mode of every folder under the images folder: `sherpa` and its group, who import images, may
 /// write.
 pub(crate) const IMAGE_FOLDER_MODE: u32 = 0o775;
-/// Mode of an image file under the images folder: `sherpa` and its group may read and replace it.
-pub(crate) const IMAGE_FILE_MODE: u32 = 0o660;
+/// Mode of an image file under the images folder: `sherpa` reads and replaces it, and QEMU reads
+/// it through [`IMAGE_GROUP`].
+pub(crate) const IMAGE_FILE_MODE: u32 = 0o640;
+/// Group of every file under the images folder, which the QEMU user (`libvirt-qemu`) and `sherpa`
+/// are in.
+pub(crate) const IMAGE_GROUP: &str = "kvm";
 pub(crate) const SHERPA_CONFIG_FILE_PATH: &str = "/opt/sherpa/config/sherpa.toml";
 pub(crate) const SHERPA_SERVER_CERT_PATH: &str = "/opt/sherpa/.certs/server.crt";
 pub(crate) const SHERPA_MANAGEMENT_NETWORK_NAME: &str = "sherpa-management";

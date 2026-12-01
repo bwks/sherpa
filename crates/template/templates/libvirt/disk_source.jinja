@@ -1,0 +1,15 @@
+      <source file='{{ disk.source.path }}'>
+        {%- if !disk.source.relabel %}
+        <seclabel model='dac' relabel='no'/>
+        {%- endif %}
+      </source>
+      {%- if let Some(backing) = disk.backing %}
+      <backingStore type='file'>
+        <format type='{{ backing.format }}'/>
+        <source file='{{ backing.file.path }}'>
+          {%- if !backing.file.relabel %}
+          <seclabel model='dac' relabel='no'/>
+          {%- endif %}
+        </source>
+      </backingStore>
+      {%- endif %}

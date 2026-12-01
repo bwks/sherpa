@@ -140,7 +140,7 @@
     {%-   when DiskBuses::Usb %}
     <disk type='file' device='disk'>
       <driver name='{{ disk.driver_name }}' type='{{ disk.driver_format }}'/>
-      <source file='{{ disk.src_file }}'/>
+      {% include "libvirt/disk_source.jinja" %}
       <target dev='{{ disk.target_dev }}' bus='{{ disk.target_bus }}' removable='on'/>
       <address type='usb'/>
     </disk>
@@ -149,7 +149,7 @@
     {%-     when DiskDevices::Cdrom %}
     <disk type='file' device='cdrom'>
       <driver name='{{ disk.driver_name }}' type='{{ disk.driver_format }}'/>
-      <source file='{{ disk.src_file }}'/>
+      {% include "libvirt/disk_source.jinja" %}
       <target dev='{{ disk.target_dev }}' bus='{{ disk.target_bus }}'/>
       <readonly/>
     </disk>
@@ -166,7 +166,7 @@
         iothread='1'
         {%- endif %}
       />
-      <source file='{{ disk.src_file }}'/>
+      {% include "libvirt/disk_source.jinja" %}
       <target dev='{{ disk.target_dev }}' bus='{{ disk.target_bus }}'/>
       {%- if let Some(serial) = disk.serial %}
       <serial>{{ serial }}</serial>

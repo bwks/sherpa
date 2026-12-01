@@ -37,8 +37,8 @@ Each behaviour lists its cases. A case is one test, whose name is its ID: `<beha
 | `/opt/sherpa/labs` | each lab's files | `2750 sherpa:sherpa` | install, update, sherpad |
 | `/opt/sherpa/libvirt` | the folder of the storage pool | `755 root:root` | install, update |
 | `/opt/sherpa/libvirt/images` | the storage pool: VM disks and ZTP media | `2750 sherpa:kvm` | install, update, sherpad |
-| `/opt/sherpa/images` | the node images, each in `<model>/<kind>/<version>/` | `775 sherpa:sherpa` | install, update; the model and kind folders `sherpad init` |
-| `/opt/sherpa/images/blank_disk` | the blank disk templates, which only sherpad, as `sherpa`, reads, to copy them | folder `775`, files `400`, `sherpa:sherpa` | install, update |
+| `/opt/sherpa/images` | the node images, each in `<model>/<kind>/<version>/`, which QEMU reads through the `kvm` group | folders `775 sherpa:sherpa`, files `640 sherpa:kvm` | install, update; the model and kind folders `sherpad init`; the files sherpad's import, download and sandbox store build, and `sherpad doctor --images` |
+| `/opt/sherpa/images/blank_disk` | the blank disk templates, which only sherpad, as `sherpa`, reads, to copy them | folder `775`, files `400`, `sherpa:sherpa`; `sherpa:kvm` after `sherpad doctor --images` | install, update |
 | `/opt/sherpa/containers`, `bins`, `run` | sherpad's container and binary folders, its PID file and the console sockets | `755 sherpa:sherpa` | install, update |
 | `/etc/systemd/system/sherpad.service`, `/etc/logrotate.d/sherpad`, `/etc/tmpfiles.d/sherpa-thp.conf` | the service, log rotation, the transparent hugepages boot rule | `644 root` | install |
 
@@ -84,6 +84,7 @@ Each behaviour lists its cases. A case is one test, whose name is its ID: `<beha
 | 017 | A Docker key that is not the pinned one stops the install before apt trusts it: no keyring, no source and no package | unit (bats) |
 | 018 | The router image is pulled by the digest the script pins and tagged with the name sherpad runs it by; a pull that fails stops the install | unit (bats) |
 | 019 | Run again, it keeps `sherpa.env` line for line, an operator's lines and the settings it holds included, and adds at its end only the settings it writes that the file lacks; a run that finds none missing leaves the file as it was | unit (bats) |
+| 020 | `libvirt-qemu` and `sherpa` are each added to the `kvm` group, through which QEMU reads the node images, only when not in it | unit (bats) |
 
 ## `blank_disks`: the scripts make each blank disk template that is missing and never change one that is there
 
@@ -146,12 +147,15 @@ Each behaviour lists its cases. A case is one test, whose name is its ID: `<beha
 | 012 | The update script leaves a symlink in the place of one, or in the place of its folder, and the link's target, as they are, and says so | unit (bats) |
 | 013 | The install and update scripts make `/opt/sherpa`, `bin` and `libvirt` root's and `755`, the `775 sherpa:sherpa` an older release left included; they give the config, env, log and database folders `750`, and the lab folder and the storage pool `2750`, every run; and they make `.secret` and `.certs` `700`, the images folder `775`, and `containers`, `bins` and `run` `755`, all `sherpa`'s, when missing, leaving one that is there | unit (bats) |
 | 014 | The update script does all of this when there is nothing to update, too (no test yet: `update_tests.bats` reads the order of the calls in the script's text) | e2e (fresh VM) |
-| 015 | `sherpad doctor --images` sets every folder under the images folder to `775`, every blank disk template to `400` and every other file to `660` | unit |
+| 015 | `sherpad doctor --images` sets every folder under the images folder to `775`, every blank disk template to `400` and every other file to `640` | unit |
 | 016 | Nothing in those folders changes owner or mode: the scripts change the folders only, never what is in them | unit (bats) |
 | 017 | A symlink at `/opt/sherpa`, at one of those folders, or at a folder above them stops the script with the link named, and the link's target keeps its owner and mode | unit (bats) |
 | 018 | Both scripts install a binary `755`, root's, in place of the file or the link at its name, and never write through the link | unit (bats) |
 | 019 | After an install and `sherpad init`, the user who installed, a member of the `sherpa` group, can write nothing in `/opt/sherpa` but the images and blank disk folders, and `sherpa` cannot write `/opt/sherpa`, `bin`, the binaries, `libvirt` or the service's unit | e2e (fresh VM) |
 | 020 | `sherpad doctor --images` skips a symlink under the images folder, leaving the link's target's mode as it is, names the link, and fixes the rest | unit |
+| 021 | `sherpad doctor --images` gives the blank disk mode only to the files of the images folder's own `blank_disk` folder, not to a version folder of that name | unit |
+| 022 | `sherpad doctor --images` gives every file under the images folder, blank disk templates included, the `kvm` group, and leaves each folder's group as it is | unit |
+| 023 | Run as root, `sherpad doctor --images` gives an image that libvirt left owned by `libvirt-qemu` back to `sherpa:kvm`, `640` | integration |
 
 ## `database_key`: the database's secrets open only with the key sherpad made for it
 
@@ -285,6 +289,7 @@ Each case builds a database at the schema version that stored the value, upgrade
 | 030 | The router image is pulled before sherpad is stopped, also when there is nothing to update, and the closing summary names it by its digest (no test yet) | e2e (fresh VM) |
 | 031 | A server with a lab folder, whether the lab runs or is down, is refused naming each lab and how to destroy it, before anything is fetched, any folder changes or sherpad is stopped, whatever the installed and the asked-for release | unit (bats) |
 | 032 | A server with no labs folder, or one holding no lab's folder, passes that check | unit (bats) |
+| 033 | `libvirt-qemu` and `sherpa` are each added to the `kvm` group, through which QEMU reads the node images, only when not in it, before sherpad is stopped | unit (bats) |
 
 ## `uninstall_script`: the uninstall script removes the service and only the data it is told to
 
@@ -373,7 +378,7 @@ Retired: sherpad does not move image folders. Cases 001 to 009 are retired, and 
 
 ## `image_kind_folders`: sherpad moves each image version folder into its kind folder at start
 
-**Statement:** at start, sherpad renames each folder at `IMAGES/<model>/<version>/` to `IMAGES/<model>/<kind>/<version>/`, the kind taken from the version's `node_image` rows, and `IMAGES/arista_eos/aboot_iso/` to `IMAGES/arista_eos/virtual_machine/aboot_iso/`; it changes no owner of what it moves, sets each folder it moves into place to `775` and each file in it to `660` without following a symlink, makes each kind or version folder it needs `775`, replaces nothing, deletes no file, leaves and logs a folder with no VM or unikernel row and any entry it does not know, and leaves `blank_disk`, `sandbox` and the kind folders as they are, so a second start moves nothing.
+**Statement:** at start, sherpad renames each folder at `IMAGES/<model>/<version>/` to `IMAGES/<model>/<kind>/<version>/`, the kind taken from the version's `node_image` rows, and `IMAGES/arista_eos/aboot_iso/` to `IMAGES/arista_eos/virtual_machine/aboot_iso/`; it keeps the user of what it moves and the group of each folder, gives each file it moves the `kvm` group, sets each folder it moves into place to `775` and each file in it to `640` without following a symlink, makes each kind or version folder it needs `775`, replaces nothing, deletes no file, leaves and logs a folder with no VM or unikernel row and any entry it does not know, and leaves `blank_disk`, `sandbox` and the kind folders as they are, so a second start moves nothing.
 **Relied on by:** the admin after an update, every lab built from an image after it. **Priority:** P0.
 
 | Case | What it shows | Level |
@@ -388,8 +393,9 @@ Retired: sherpad does not move image folders. Cases 001 to 009 are retired, and 
 | 008 | A second start moves nothing and logs no move | integration |
 | 009 | After an update of a server with images from an earlier release, the images are in their kind folders and labs come up from them (no test yet) | e2e (fresh VM) |
 | 010 | Each kind folder and version folder the move makes is `775` as soon as it is made | integration |
-| 011 | Each version folder and the Aboot ISO folder the move moves, at `755`, is `775`, and each image file it moves, at `644`, is `660` | integration |
+| 011 | Each version folder and the Aboot ISO folder the move moves, at `755`, is `775`, and each image file it moves, at `644`, is `640` | integration |
 | 012 | `blank_disk` and a version folder the move leaves keep their folder and file modes | integration |
+| 013 | Each image file the move moves has the `kvm` group and keeps its user | integration |
 
 ## `upgraded_labs`: a lab an older release built keeps working
 

@@ -92,7 +92,7 @@ pub use lab::{
 };
 pub use lab_lifecycle::{LabEvent, LabNotReady, LabPhase, LabRefused, LabTransition};
 pub use link_report::{LinkReport, LinkState};
-pub use mapping::{CloneDisk, NodeDisk, QemuCommand};
+pub use mapping::{CloneDisk, DiskBacking, DiskFile, NodeDisk, QemuCommand};
 pub use model_kind::{ModelKind, model_kinds_list};
 pub use network::{BridgeKind, LabSubnets, NetworkV4, NetworkV6, SherpaNetwork};
 pub use node::{
