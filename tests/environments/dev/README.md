@@ -148,7 +148,7 @@ In the `controller` role, `provision/setup.sh`:
    [Controller SSH key](#controller-ssh-key));
 3. installs `build-essential`, `pkg-config`, `clang`, `cmake`, `git`, `jq`, `rsync`, `curl` and
    Ubuntu's Docker (`docker.io`) with apt;
-4. installs mise and the tools in `provision/ctl01/mise.toml`, which the provisioner copies to
+4. installs mise and the tools in `provision/ctl01-mise.toml`, which the provisioner copies to
    `~/.config/mise/config.toml`: Rust stable, `gh`, `shellcheck`, Claude Code and the `nats` CLI;
 5. points git at `gh auth git-credential`, which authenticates with whatever `GH_TOKEN` pass-cli
    gives the command. No GitHub token is on `ctl01`'s disk; set the commit identity
@@ -165,7 +165,7 @@ In the `controller` role, `provision/setup.sh`:
    starts with the token from pass-cli and no login (see [Claude Code on ctl01](#claude-code-on-ctl01));
 10. adds the login to the `docker` group, from its next session on.
 
-The provisioner also copies `provision/ctl01/sherpa.env` and `provision/ctl01/claude.env` to
+The provisioner also copies `provision/ctl01-sherpa.env` and `provision/ctl01-claude.env` to
 `~/.config/mise/`. They hold pass-cli references (`pass://<vault>/<item>/<field>`), not secrets.
 
 ### Controller SSH key
@@ -242,7 +242,7 @@ token and no bus seed: the `agent-bus:*` tasks load those themselves.
 
 ### Tasks on ctl01
 
-`provision/ctl01/mise.toml` defines the bus's tasks. Each that needs a secret runs its one
+`provision/ctl01-mise.toml` defines the bus's tasks. Each that needs a secret runs its one
 command under `pass-cli run`, and those that act as the host set
 `AGENT_BUS_SEED="$AGENT_BUS_HOST_SEED"` and drop the store's other names first:
 

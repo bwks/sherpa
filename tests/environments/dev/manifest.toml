@@ -116,17 +116,17 @@ env_files = ["provision/ctl01.env"]
 scripts = ["provision/setup.sh"]
 
 [[nodes.provisioners.files]]
-src = "provision/ctl01/mise.toml"
+src = "provision/ctl01-mise.toml"
 dst = "~/.config/mise/config.toml"
 mode = 644
 
 [[nodes.provisioners.files]]
-src = "provision/ctl01/sherpa.env"
+src = "provision/ctl01-sherpa.env"
 dst = "~/.config/mise/sherpa.env"
 mode = 644
 
 [[nodes.provisioners.files]]
-src = "provision/ctl01/claude.env"
+src = "provision/ctl01-claude.env"
 dst = "~/.config/mise/claude.env"
 mode = 644
 

@@ -35,7 +35,7 @@ MANAGEMENT_PREFIX_IPV4=""
 MANAGEMENT_PREFIX_IPV6=""
 SHERPA_CONFIG="${SHERPA_BASE}/config/sherpa.toml"
 # System libraries and compilers. Developer tools come from mise, set in provision/mise.toml for
-# a server and provision/ctl01/mise.toml for the controller.
+# a server and provision/ctl01-mise.toml for the controller.
 SERVER_APT_PACKAGES=(
     build-essential pkg-config libvirt-dev clang llvm libelf-dev
     git jq rsync curl

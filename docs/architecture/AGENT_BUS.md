@@ -825,7 +825,7 @@ stops any agent of this name or in this checkout: one agent per checkout.
 The host side runs on the controller node, `ctl01` in the dev lab. It is provisioned with
 `agent-bus` built from its own sherpa checkout, Docker for the bus container, and pass-cli for
 secrets, logged in with a personal access token that reads only the items the bus needs. Its mise
-tasks (`tests/environments/dev/provision/ctl01/mise.toml`) load the host's seed, the Claude token
+tasks (`tests/environments/dev/provision/ctl01-mise.toml`) load the host's seed, the Claude token
 and the GitHub write token (`GH_TOKEN`) from the secret store into the one command that needs
 them, through `pass-cli run`, so no secret is typed, written down or on the controller's disk;
 record commands need `GH_TOKEN` to write Generation sections. The host agent, Claude Code on the
