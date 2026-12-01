@@ -12,8 +12,7 @@ installation is never the thing under test.
 
 [dev](dev/README.md) is not a test environment: it is one lab, `sherpa-dev`, with two identical
 long-lived development servers, nodes `dev01` and `dev02`, each a full Sherpa server with
-toolchains and checkouts provisioned on top of Ubuntu 24.04, and each running one guest agent on
-the agent bus. The rules below apply to it only where they make sense; it is not disposable and
+toolchains and checkouts provisioned on top of Ubuntu 24.04. The rules below apply to it only where they make sense; it is not disposable and
 installs more than cloud-init needs.
 
 [dev-windows](dev-windows/README.md) is not a test environment either: it is the Windows 11
