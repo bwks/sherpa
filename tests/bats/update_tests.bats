@@ -412,10 +412,14 @@ _run_secure_config_files() {
 }
 
 # ============================================================
-# Upgrade Check: no labs
+# Upgrade Check: labs
 # ============================================================
 
-@test "update_script_031_a_server_with_a_lab_running_or_down_is_refused_naming_each_lab_before_anything_changes" {
+# Run the whole update as this account against a server in WORK_DIR with two labs, asking for
+# release $1. With $2, the installed sherpad's version is taken to be $2; without it, the installed
+# sherpad is this account's, so its version is not read.
+_run_update_with_labs() {
+    local target="$1" installed="${2:-}"
     _stub_update_commands
     printf '#!/bin/bash\necho "$@" >> "%s/curl.args"\nexit 22\n' "${WORK_DIR}" > "${MOCK_BIN}/curl"
     chmod +x "${MOCK_BIN}/curl"
@@ -423,18 +427,18 @@ _run_secure_config_files() {
     printf '#!/bin/bash\necho "sherpad 0.7.0"\n' > "${WORK_DIR}/bin/sherpad"
     chmod +x "${WORK_DIR}/bin/sherpad"
     chmod 700 "${WORK_DIR}"
-    sed -e "s|^SHERPA_BASE_DIR=.*|SHERPA_BASE_DIR='${WORK_DIR}'|" \
-        -e 's|^    check_root_privileges$|    :|' "${SCRIPT}" > "${WORK_DIR}/update.sh"
+    local -a edits=(-e "s|^SHERPA_BASE_DIR=.*|SHERPA_BASE_DIR='${WORK_DIR}'|"
+        -e 's|^    check_root_privileges$|    :|')
+    if [ -n "${installed}" ]; then
+        edits+=(-e "s|^    INSTALLED_VERSION=\"\$(installed_sherpad_version)\"$|    INSTALLED_VERSION=${installed}|")
+    fi
+    sed "${edits[@]}" "${SCRIPT}" > "${WORK_DIR}/update.sh"
+    PATH="${MOCK_BIN}:${PATH}" run bash "${WORK_DIR}/update.sh" --version "${target}"
+}
 
-    PATH="${MOCK_BIN}:${PATH}" run bash "${WORK_DIR}/update.sh" --version v0.7.1
-
-    [ "$status" -eq 1 ]
-    [[ "$output" == *"Nothing was changed"* ]]
-    [[ "$output" == *"Lab ab12cd34"* ]]
-    [[ "$output" == *"Lab ef56gh78"* ]]
-    [[ "$output" == *"sherpa destroy"* ]]
-    # Nothing was fetched, sherpad was neither stopped nor started, no folder was made or
-    # changed, and the binary is the one that was there.
+# Nothing was fetched, sherpad was neither stopped nor started, no folder was made or changed, and
+# the binary is the one that was there.
+_assert_nothing_changed() {
     [ ! -e "${WORK_DIR}/curl.args" ]
     [ ! -e "${WORK_DIR}/systemctl.args" ]
     [ ! -e "${WORK_DIR}/images" ]
@@ -442,15 +446,78 @@ _run_secure_config_files() {
     [ "$(cat "${WORK_DIR}/bin/sherpad")" = "$(printf '#!/bin/bash\necho "sherpad 0.7.0"')" ]
 }
 
+@test "update_script_031_a_server_with_a_lab_updating_across_0_9_6_is_refused_naming_each_lab_before_anything_changes" {
+    _run_update_with_labs v0.9.6 0.9.5
+
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"v0.9.6 moves the images"* ]]
+    [[ "$output" == *"Nothing was changed"* ]]
+    [[ "$output" == *"Lab ab12cd34"* ]]
+    [[ "$output" == *"Lab ef56gh78"* ]]
+    [[ "$output" == *"sherpa destroy"* ]]
+    _assert_nothing_changed
+
+    mkdir -p "${WORK_DIR}/labs/ab12cd34"
+    _run_function "SHERPA_LABS_DIR='${WORK_DIR}/labs'; INSTALLED_VERSION=0.7.0; SHERPA_VERSION=v0.10.0; check_no_labs"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"Lab ab12cd34"* ]]
+}
+
 @test "update_script_032_a_server_with_no_lab_folder_passes_the_lab_check" {
-    _run_function "SHERPA_LABS_DIR='${WORK_DIR}/labs'; check_no_labs"
+    _run_function "SHERPA_LABS_DIR='${WORK_DIR}/labs'; INSTALLED_VERSION=0.9.5; SHERPA_VERSION=v0.9.8; check_no_labs"
     [ "$status" -eq 0 ]
+    [[ "$output" == *"No labs"* ]]
+    [[ "$output" != *"WARNING"* ]]
 
     mkdir -p "${WORK_DIR}/labs/not-a-lab-id" "${WORK_DIR}/labs/.hidden12"
     touch "${WORK_DIR}/labs/ab12cd34"
-    _run_function "SHERPA_LABS_DIR='${WORK_DIR}/labs'; check_no_labs"
+    _run_function "SHERPA_LABS_DIR='${WORK_DIR}/labs'; INSTALLED_VERSION=; SHERPA_VERSION=v0.9.8; check_no_labs"
     [ "$status" -eq 0 ]
     [[ "$output" == *"No labs"* ]]
+    [[ "$output" != *"WARNING"* ]]
+}
+
+@test "update_script_034_a_server_with_a_lab_passes_when_the_update_does_not_cross_0_9_6" {
+    mkdir -p "${WORK_DIR}/labs/ab12cd34"
+    local pair
+    for pair in "0.9.6 v0.9.7" "0.9.8 v0.10.0" "v0.9.6 v0.9.6" "0.9.4 v0.9.5"; do
+        read -r installed target <<< "${pair}"
+        _run_function "SHERPA_LABS_DIR='${WORK_DIR}/labs'; INSTALLED_VERSION=${installed}; SHERPA_VERSION=${target}; check_no_labs"
+        [ "$status" -eq 0 ]
+        [[ "$output" == *"labs are kept"* ]]
+        [[ "$output" != *"WARNING"* ]]
+    done
+}
+
+@test "update_script_035_a_server_with_a_lab_whose_installed_version_cannot_be_read_is_refused" {
+    _run_update_with_labs v0.9.7
+
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"version cannot be read"* ]]
+    [[ "$output" == *"Lab ab12cd34"* ]]
+    [[ "$output" == *"Lab ef56gh78"* ]]
+    _assert_nothing_changed
+
+    # A version that is not a release's is not taken for one.
+    _run_function "trusted_binary_version() { echo 'unknown'; }; installed_sherpad_version"
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+    _run_function "trusted_binary_version() { echo '0.9.6'; }; installed_sherpad_version"
+    [ "$output" = "0.9.6" ]
+}
+
+@test "update_script_036_a_server_with_a_lab_updating_across_0_9_8_passes_with_a_warning_naming_each_lab" {
+    mkdir -p "${WORK_DIR}/labs/ab12cd34" "${WORK_DIR}/labs/ef56gh78"
+    local pair
+    for pair in "0.9.7 v0.9.8" "0.9.6 v0.10.0"; do
+        read -r installed target <<< "${pair}"
+        _run_function "SHERPA_LABS_DIR='${WORK_DIR}/labs'; INSTALLED_VERSION=${installed}; SHERPA_VERSION=${target}; check_no_labs"
+        [ "$status" -eq 0 ]
+        [[ "$output" == *"WARNING"* ]]
+        [[ "$output" == *"Lab ab12cd34"* ]]
+        [[ "$output" == *"Lab ef56gh78"* ]]
+        [[ "$output" == *"sudo sherpad doctor --images"* ]]
+    done
 }
 
 # ============================================================
