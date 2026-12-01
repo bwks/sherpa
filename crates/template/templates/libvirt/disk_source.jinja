@@ -1,14 +1,16 @@
-{%- macro source(file) %}
-      <source file='{{ file.path }}'>
-        {%- if !file.relabel %}
+{# The disk's <source> and, when it has one, its <backingStore>. #}
+      <source file='{{ disk.source.path }}'>
+        {%- if !disk.source.relabel %}
         <seclabel model='dac' relabel='no'/>
         {%- endif %}
       </source>
-{%- endmacro %}
-{%- call source(disk.source) %}
-{%- if let Some(backing) = disk.backing %}
+      {%- if let Some(backing) = disk.backing %}
       <backingStore type='file'>
         <format type='{{ backing.format }}'/>
-        {%- call source(backing.file) %}
+        <source file='{{ backing.file.path }}'>
+          {%- if !backing.file.relabel %}
+          <seclabel model='dac' relabel='no'/>
+          {%- endif %}
+        </source>
       </backingStore>
-{%- endif %}
+      {%- endif %}

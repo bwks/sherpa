@@ -5369,13 +5369,13 @@ echo "$*" >> '{}'
         let xml = vm_domain_xml(data::DiskImageCloneMethod::Overlay);
 
         let base = format!(
-            "<source file='/images/ubuntu_linux/virtual_machine/{}/virtioa.qcow2'>\n        \
-             <seclabel model='dac' relabel='no'/>\n      </source>",
+            "<source file='/images/ubuntu_linux/virtual_machine/{}/virtioa.qcow2'>\n          \
+             <seclabel model='dac' relabel='no'/>\n        </source>",
             data::NodeConfig::ubuntu_linux().version
         );
         assert!(
             xml.contains(&format!(
-                "<backingStore type='file'>\n        <format type='qcow2'/>\n      {base}"
+                "<backingStore type='file'>\n        <format type='qcow2'/>\n        {base}"
             )),
             "{xml}"
         );
