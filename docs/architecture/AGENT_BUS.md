@@ -1,8 +1,13 @@
 # Agent Bus
 
-The agent bus is a message channel between the AI coding agent the user works with on the host
-(the host agent) and agents running in lab guests (guest agents). The host agent hands a guest
-agent a whole task, and gets back its progress, its questions for the user, and its outcome.
+The agent bus is a message channel between the AI coding agent the user works with (the host
+agent) and agents running in lab guests (guest agents). The host agent hands a guest agent a
+whole task, and gets back its progress, its questions for the user, and its outcome.
+
+The host side, the bus, the host agent and the host commands, runs on a controller node: a lab
+guest of its own, in the same lab as the guests it drives (`ctl01` in the dev lab,
+`tests/environments/dev`). "The host" in this document is that side, wherever it runs; the
+physical server that runs the lab takes no part in the bus.
 
 The code is the `agent-bus` crate, `crates/agent-bus`. The specs in `tests/specs/` leave this
 crate out, so this document is where its design is written down.
@@ -24,26 +29,28 @@ crate out, so this document is where its design is written down.
 
 | Part | What it is |
 |---|---|
-| Bus container | `sherpa-agent-bus`, a `nats` image pinned by digest, run with JetStream on the host's network. It listens on one address, port 4222: with `--lab`, the lab's management gateway, which is also each guest's default gateway. Its store is the Docker volume `sherpa-agent-bus-data`, which outlives it. |
+| Bus container | `sherpa-agent-bus`, a `nats` image pinned by digest, run with JetStream on the controller node's network. It listens on one address, port 4222: the controller node's management address, given with `--listen`, which every guest in its lab reaches directly. Its store is the Docker volume `sherpa-agent-bus-data`, which outlives it. |
 | Server config | `nats.conf`, rendered from the agents file and the registry of enrolled guests (`enrolled.toml`). Its directory is bind-mounted read-only into the container, and SIGHUP reloads it. |
 | TLS | The bus's own private CA and the server certificate it signs for the listen address. See [TLS](#tls). |
 | Stream | One JetStream stream, `AGENTS`, on `agents.>`, keeping messages for 30 days. |
 | Inboxes | One durable pull consumer per agent, named after it, on `agents.<name>.>`. A message waits until its agent reads and acknowledges it, and a restarted reader goes on where it stopped. |
 | Status bucket | The key-value bucket `AGENT_STATUS`: each guest agent's heartbeat. See [Agent status](#agent-status). |
-| Record | `_record`, a durable consumer on every message, feeding `agent-bus.db`, the host's embedded Turso database of every message and what is derived from them. See [The record](#the-record). |
-| Host commands | `key new`, `bus start/stop/status`, `enroll`, `unenroll`, `send`, `cancel`, `listen`, `agents`, and, with the `record` feature, `usage`, `show`, `history`, `open`, `link`, `work`, `host` and `generation`. |
-| Guest agent | `agent-bus guest`, started by `dev/agent-bus/start-agent.sh` on the host through `start-guest.sh` in the guest: reads its inbox, runs tasks one at a time through `claude -p`, and replies. |
+| Record | `_record`, a durable consumer on every message, feeding `agent-bus.db`, the controller node's embedded Turso database of every message and what is derived from them. See [The record](#the-record). |
+| Host commands | Run on the controller node: `key new`, `bus start/stop/status`, `enroll`, `unenroll`, `send`, `cancel`, `listen`, `agents`, and, with the `record` feature, `usage`, `show`, `history`, `open`, `link`, `work`, `host` and `generation`. |
+| Guest agent | `agent-bus guest`, started by `dev/agent-bus/start-agent.sh` on the controller node, over SSH, through `start-guest.sh` in the guest: reads its inbox, runs tasks one at a time through `claude -p`, and replies. |
 
-The only path between the host and a running guest agent is NATS over TLS on the lab's bridge.
+The only path between the controller node and a running guest agent is NATS over TLS on the
+lab's management network. SSH from the controller node to the guest only starts the agent.
 
 ```mermaid
 flowchart LR
-    subgraph host["Host"]
+    subgraph host["Controller node (ctl01)"]
         hostagent["Host agent<br/>Claude Code"]
         cmds["agent-bus commands"]
         record[("agent-bus.db")]
         conf["nats.conf"]
-        nats["sherpa-agent-bus container<br/>nats-server + JetStream<br/>on lab gateway:4222"]
+        nats["sherpa-agent-bus container<br/>nats-server + JetStream<br/>on management address:4222"]
+        start["start-agent.sh"]
     end
     subgraph guest["Lab guest"]
         gagent["agent-bus guest"]
@@ -55,13 +62,16 @@ flowchart LR
     cmds -->|"render, SIGHUP"| conf
     conf -.->|"read-only mount"| nats
     gagent <-->|"NATS over TLS, NKey auth"| nats
+    start -->|"SSH: secrets, seed, CA to start-guest.sh"| gagent
     gagent <-->|"stdin, stream-json"| claude
 ```
 
 ### Starting the bus
 
-`agent-bus bus start --lab <lab dir> --agents <file>`, with the host's seed in `AGENT_BUS_SEED`,
-listens on the gateway in the lab's `.sherpa/lab-info.toml` (`--listen <ipv4>` names one). It
+`agent-bus bus start --listen <ipv4> --agents <file>`, with the host's seed in `AGENT_BUS_SEED`,
+listens on that address; on the controller node it is the node's management address. With
+`--lab <lab dir>` instead, it listens on the gateway in the lab's `.sherpa/lab-info.toml`, the
+lab server's address on the lab's bridge. It
 merges the agents file and the registry under the registry lock, writes `nats.conf`, makes the
 CA and server certificate if needed (see [TLS](#tls)), and replaces the container: an existing
 one is never just restarted, because the config may have changed, and the messages are in the
@@ -71,14 +81,15 @@ URL, the agents file and the lab in `bus.toml`. `0.0.0.0` is refused: the certif
 one address clients connect to.
 
 `bus stop` removes the container and `bus.toml`; the volume stays. `bus start` is needed again
-only when the agents file changes: starting a guest enrolls it on the running bus.
+only when the agents file or the listen address changes: starting a guest enrolls it on the
+running bus.
 
 ### Finding the bus
 
 `enroll` and `unenroll` use `bus.toml` for the URL and the agents file. Every other command that
 connects takes `--server`, else `AGENT_BUS_URL`, else the URL in `bus.toml`. The guest agent has
-no `bus.toml`: `start-agent.sh` passes the bus's URL as `AGENT_BUS_URL`, which for a guest in the
-bus's lab is its own default gateway, and which a guest in another lab reaches through the host.
+no `bus.toml`: `start-agent.sh` passes the bus's URL as `AGENT_BUS_URL`, the controller node's
+management address, which every guest in its lab reaches on the management network.
 Every client trusts one CA: the file named by `AGENT_BUS_CA`, else `tls/ca.pem` in the host's
 state directory.
 
@@ -255,8 +266,8 @@ lists, are the boundary.
 
 | Token | What it can do | Where it lives in a guest | Which tasks have it |
 |---|---|---|---|
-| Read-only (`GH_TOKEN_RO` on the host) | Read issues, pull requests, checks, runs and their logs | `~/.env.d/github.env` as `GH_TOKEN`, written by provisioning; so the login shell and the guest agent's environment | Every task without `--github` |
-| Write (`GH_TOKEN` on the host) | Commit, push, open pull requests | Nowhere on disk: the guest agent's memory | `--github` tasks only, as `GH_TOKEN` in their Claude Code's environment |
+| Read-only (`GH_TOKEN_RO` in the secret store) | Read issues, pull requests, checks, runs and their logs | `~/.env.d/github.env` as `GH_TOKEN`, written by provisioning; so the login shell and the guest agent's environment | Every task without `--github` |
+| Write (`GH_TOKEN` in the secret store) | Commit, push, open pull requests | Nowhere on disk: the guest agent's memory | `--github` tasks only, as `GH_TOKEN` in their Claude Code's environment |
 
 The write token is never in a file, a log, a command line, the bus, or an environment the agent
 or a task can read back. The guest agent never uses it itself: the host writes the Generation
@@ -811,27 +822,31 @@ stops any agent of this name or in this checkout: one agent per checkout.
 
 ## Operating it
 
-The host keeps `mise` tasks for these steps in its own mise configuration, outside this
-repository. They load the host's seed, the Claude token and the GitHub write token (`GH_TOKEN`)
-from the user's secret store into the one command that needs them, so no secret is typed or
-written down; record commands need `GH_TOKEN` to write Generation sections. The store also holds
-`GH_TOKEN_RO`, which provisioning writes to each guest (`tests/environments/dev/README.md`). The
-host has no checkout and builds nothing: build `agent-bus` in a dev guest and install it and
-`dev/agent-bus/start-agent.sh` on the host as `~/.local/bin/agent-bus` and
-`~/.local/bin/agent-bus-start-agent` (or name the binary in `AGENT_BUS_BIN`).
+The host side runs on the controller node, `ctl01` in the dev lab. It is provisioned with
+`agent-bus` built from its own sherpa checkout, Docker for the bus container, and pass-cli for
+secrets, logged in with a personal access token that reads only the items the bus needs. Its mise
+tasks (`tests/environments/dev/provision/ctl01/mise.toml`) load the host's seed, the Claude token
+and the GitHub write token (`GH_TOKEN`) from the secret store into the one command that needs
+them, through `pass-cli run`, so no secret is typed, written down or on the controller's disk;
+record commands need `GH_TOKEN` to write Generation sections. The host agent, Claude Code on the
+controller, gets only the Claude token, the same way. The store also holds `GH_TOKEN_RO`, which
+provisioning writes to each guest (`tests/environments/dev/README.md`). The controller reaches
+each guest over SSH by its name in the lab's DNS, with a key of its own that every guest trusts.
 
 1. **The host's key, once.** `agent-bus key new`; store the seed straight away, as it is not
    shown again, and write the agents file with the public key. Guests need no key made by hand.
 2. **The lab.** Bring up the dev lab, `sherpa-dev`, whose nodes `dev01` and `dev02` run agents
-   of the same names (`tests/environments/dev/README.md`).
-3. **The bus.** `agent-bus bus start --lab <lab dir> --agents <file>`, before the agents.
-4. **The guest agents.** `mise run agent-bus:agent <lab dir> <node> [agent]` for each. The script
-   finds the node's SSH alias in the lab's `.sherpa/ssh/config` and the URL in `bus.toml`, checks
-   SSH, then pipes the secrets, the seed straight from `agent-bus enroll` and the CA certificate
-   to `start-guest.sh`, which builds the release binary in the guest, stops any agent of that
-   name or checkout, and starts the new one. If `enroll` fails, the guest gets no seed and the
-   running agent is left alone. Starting it needs the user: Claude Code's auto mode does not let
-   the host agent start an agent that runs commands from network messages unless a permission
+   of the same names and whose node `ctl01` is the controller
+   (`tests/environments/dev/README.md`).
+3. **The bus.** `agent-bus bus start --listen <controller's management address> --agents <file>`
+   on the controller, before the agents.
+4. **The guest agents.** `mise run agent-bus:agent <node> [agent]` on the controller for each,
+   which runs `dev/agent-bus/start-agent.sh`. The script finds the URL in `bus.toml`, checks
+   SSH to the node, then pipes the secrets, the seed straight from `agent-bus enroll` and the CA
+   certificate to `start-guest.sh`, which builds the release binary in the guest, stops any agent
+   of that name or checkout, and starts the new one. If `enroll` fails, the guest gets no seed and
+   the running agent is left alone. Starting it needs the user: Claude Code's auto mode does not
+   let the host agent start an agent that runs commands from network messages unless a permission
    rule allows that one command.
 5. **The listener.** `agent-bus listen host` under Claude Code's Monitor; only one runs.
 6. **Tasks.** `send --to dev01 [--model sonnet] [--github] [--issue N] "<task>"`, `send --answer`
@@ -847,7 +862,7 @@ under the new name, which stops the old agent in the same checkout, `unenroll` t
 delete its files in the guest by hand. Old tasks keep the old name in the record.
 
 **The host's usage.** Set `AGENT_BUS_HOST_PROJECT`, beside `AGENT_BUS_REPO`, to Claude Code's
-directory of the host's checkout, such as `~/.claude/projects/-home-<user>-code-rust-sherpa`.
+directory of the controller's checkout, such as `~/.claude/projects/-home-<user>-code-rust-sherpa`.
 Then add, in `.claude/settings.local.json` of that checkout (agent-bus never writes it), a
 `SessionEnd` hook of type `command` running `<load secrets> ~/.local/bin/agent-bus host import
 --hook`, with `"timeout": 30` to raise the 1.5 s that `SessionEnd` hooks share.
@@ -875,8 +890,10 @@ environment never has it.
 - **TLS without revocation.** A leaked CA key is fixed by removing `tls/`, running `bus start`
   and restarting every guest. The CA key and the registry are protected only by the state
   directory's 0700: anyone who can write it can enroll a key.
-- **One lab per bus, one task at a time per guest.** Guests in other labs reach the bus through
-  the host, but a new bus lab means a new address and restarting every guest outside it.
+- **One lab per bus, one task at a time per guest.** The bus serves the guests on its
+  controller's management network. A new controller means a new address, `bus start` again and
+  restarting every guest; its state directory and volume hold the CA, the registry, the record
+  and the stored messages, and are lost with its disk unless copied off first.
 - **A fixed guest's inbox stays** when it is removed from the agents file; `unenroll` deletes
   only enrolled names' inboxes.
 - **Enrolling cuts off the running agent.** If `start-agent.sh` fails after enrolling, the agent
