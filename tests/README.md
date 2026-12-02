@@ -10,7 +10,7 @@ instead of repeating these instructions.
 | `crates/*/tests/`, `#[cfg(test)]` modules | Rust unit and integration tests (Cargo requires these locations) |
 | `tests/specs/` | Test specs: the behaviours each area must show and the rules for tests ([README](specs/README.md)) |
 | `tests/environments/` | Disposable Ubuntu VMs for the VM suites, the long-lived dev lab with its two dev servers, and the manifest of the Windows box on the Sherpa host that the client's Windows code is tested on ([README](environments/README.md)) |
-| `tests/harness/` | VM test tooling: `test_env.py`, the release-test runner, guest helpers and the build cache |
+| `tests/harness/` | VM test tooling: `test_env.py`, the release-test runner and guest helpers |
 | `tests/labs/` | Labs under test, driven by the `sherpa` CLI against an installed server ([README](labs/README.md)) |
 | `tests/bats/` | Supplementary installer BATS tests |
 | `tests/web/` | Web UI JavaScript tests |
@@ -50,7 +50,7 @@ run directly starts with `#!/usr/bin/env -S uv run --script` and an inline metad
 too for the executable ones. Because of that block, `uv run` takes the Python requirement from
 the script, not from `pyproject.toml`, and runs it in its own environment in uv's cache; inside
 the checkout it still reads the `[tool.uv]` settings there, which allow only uv-managed Python.
-Sibling modules (`vm_release_test.py`, `build_cache.py`, `host_memory.py`) are imported from the script's
+Sibling modules (`vm_release_test.py`, `host_memory.py`) are imported from the script's
 directory, as before. `test_env.py --self-test` fails if a script in `tests/` or `dev/` has any
 other `#!` line.
 Nothing in the harness needs Python on the Sherpa host. The guest helpers,
@@ -269,8 +269,7 @@ with an auth key in `SHERPA_TEST_TAILSCALE_AUTH_KEY` on the host; without one it
 SHERPA_TEST_TAILSCALE_AUTH_KEY=<key> uv run tests/harness/test_env.py run
 ```
 
-The key reaches the guest in its run settings, like the build cache password, never on a
-command line, and is redacted from the logs. The guest creates a disposable Docker network for
+The key reaches the guest in its run settings, never on a command line, and is redacted from the logs. The guest creates a disposable Docker network for
 the test's gateway and removes it before checking for leftover resources. The gateway joins the
 tailnet as `tntest<pid>`, advertises `172.31.250.0/24` and logs out when the test stops it.
 
@@ -312,33 +311,6 @@ for debugging, not a substitute for a fresh run. Results are in `.tmp/test-env-r
 `test-results.toml`, `logs/`). Settings are in each environment's `release-test.toml`.
 
 To manage one environment by hand: `uv run tests/harness/test_env.py up | check | destroy <env>`.
-
-### Build cache
-
-The test build is the suite's longest step. A Redis server on the Sherpa host can keep the
-compiled crates between runs: sccache in each guest stores what it compiles there and reuses it
-on the next run, from either release.
-
-```sh
-uv run tests/harness/test_env.py cache start    # start Redis in a container on this host
-uv run tests/harness/test_env.py cache status   # running state and the number of entries
-uv run tests/harness/test_env.py cache clear    # empty the cache
-uv run tests/harness/test_env.py cache stop     # remove the container; the data is kept
-```
-
-- Redis listens on the Sherpa server's address from the CLI configuration, where the guests
-  reach the host, and requires a password. The password is generated on the first start.
-  It and the cached data are kept in `~/.local/state/sherpa-tests/build-cache/`, outside the
-  checkout, and the password reaches each guest in its run settings, never on a command line.
-- Memory is capped and the least recently used entries are evicted; the image, port and
-  limit are in `tests/environments/build-cache.toml`, with the pinned sccache release.
-- Runs use the cache whenever that directory holds a password. A guest that cannot reach
-  Redis builds uncached rather than failing, since sccache would fail every compilation.
-- `test-results.toml` records the hits and misses in `[build_cache]`, and the summary prints
-  them. Crates whose source changed since the cache last saw them miss; linking and build
-  scripts are never cached. The guests build into the same target directory path every run:
-  crates that generate code embed that path, so a per-run path would change their keys and
-  those of every crate depending on them.
 
 ## Installer suite
 
@@ -511,7 +483,6 @@ The Talos runner holds no cases itself: it starts one pytest process per lab mod
 
 ```sh
 uv run tests/harness/test_env.py --self-test
-uv run tests/harness/build_cache.py --self-test
 uv run tests/harness/host_memory.py --self-test
 uv run tests/harness/vm_release_test.py --self-test
 uv run tests/harness/vm_release_guest.py --self-test

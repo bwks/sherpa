@@ -20,7 +20,6 @@ bats = "latest"
 git-cliff = "2.14.2"
 # Installs zensical for building sherpa-docs, as a tool on the PATH.
 uv = "latest"
-# Compiler cache. provision/sccache.env sets RUSTC_WRAPPER and points it at the host's build cache
-# (Redis); pinned to the release in tests/environments/build-cache.toml.
+# Compiler cache on local disk; provision/sccache.env sets RUSTC_WRAPPER.
 sccache = "0.19.0"
 claude = "latest"
