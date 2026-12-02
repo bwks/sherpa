@@ -131,23 +131,8 @@ it changes the node if a variable they name is not set.
   to `bwks/sherpa` and `bwks/sherpa-docs` and these repository permissions, all read-only:
   Contents, Issues, Pull requests, Actions, Commit statuses and Metadata. Store it in the secret
   store as `GH_TOKEN_RO`.
-- `provision/sccache.env`: `RUSTC_WRAPPER=sccache`, and `SCCACHE_REDIS_ENDPOINT` and
-  `SCCACHE_REDIS_PASSWORD` from your environment. Rust builds in the guest keep their compiled
-  crates in the host's build cache, the Redis server that
-  `uv run tests/harness/test_env.py cache start` runs (see
-  [build cache](../../README.md#build-cache)). The endpoint is
-  `redis://<Sherpa server address>:6379`, with the address from the host's CLI configuration;
-  the password is in `~/.local/state/sherpa-tests/build-cache/` on the host.
-
-On its own, sccache refuses to start when it cannot reach Redis, and every compilation then
-fails. `provision/sccache.env` therefore also sets `SCCACHE_MULTILEVEL_CHAIN=redis` and
-`SCCACHE_MULTILEVEL_WRITE_ERROR_POLICY=ignore`. As a one-level multi-level cache, Redis is
-best-effort: when it refuses connections (the cache is stopped), sccache starts anyway and
-compiles locally, but each cacheable crate waits about 20 seconds for Redis first, about 10 on
-the lookup and 10 on the store. A build of the workspace is then much slower than one without
-the cache. When the host does not answer at all, the server's check of Redis outlasts the
-client's 10 second wait for the server and the build still fails. In either case, start the
-cache on the host, or build without it in the guest with `RUSTC_WRAPPER= cargo ...`.
+- `provision/sccache.env`: `RUSTC_WRAPPER=sccache`. Rust builds in the guest keep their compiled
+  crates in sccache's local disk cache, `~/.cache/sccache`.
 
 Put the variables in the environment with a `mise` task that loads them from the secret store,
 rather than typing them.

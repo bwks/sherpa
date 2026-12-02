@@ -130,9 +130,6 @@ FAILED_TEST = re.compile(r"^test (\S+) \.\.\. FAILED$", re.M)
 THP_ENABLED = Path("/sys/kernel/mm/transparent_hugepage/enabled")
 # Each integration crate's test executables, written by the test build for the test runs.
 TEST_EXECUTABLES_FILE = "test-executables.toml"
-# sccache's configuration, naming the host's build cache; written only while the cache is usable.
-SCCACHE_CONFIG_FILE = "sccache.toml"
-SCCACHE_BINARY = "tools/sccache"
 # Build output, outside the source tree so a rerun can replace the source, and at the same path
 # in every run: crates that generate code embed their output path, and a path that changes
 # with the run changes their cache keys and those of every crate depending on them.
@@ -396,7 +393,7 @@ class Guest:
         self.marker = self.workspace / ".owner"
         self.base = Path("/opt/sherpa")
         self.passwords = [self.credentials["admin_password"]]
-        for key in ("device_password", "build_cache_password", "tailnet_auth_key"):
+        for key in ("device_password", "tailnet_auth_key"):
             if key in self.credentials:
                 self.passwords.append(self.credentials[key])
 
@@ -1211,12 +1208,6 @@ class Guest:
                        "CARGO_HOME": f"{user.pw_dir}/.cargo", "RUSTUP_HOME": f"{user.pw_dir}/.rustup",
                        "CARGO_TARGET_DIR": CARGO_TARGET_DIR,
                        "CARGO_TERM_COLOR": "never", "LANG": "C.UTF-8"}
-        sccache_config = self.workspace / SCCACHE_CONFIG_FILE
-        if not root and sccache_config.is_file():
-            # The same for every cargo command, or cargo rebuilds what the test build made.
-            # sccache cannot cache incremental compilations.
-            environment.update(RUSTC_WRAPPER=str(self.workspace / SCCACHE_BINARY),
-                               SCCACHE_CONF=str(sccache_config), CARGO_INCREMENTAL="0")
         return environment
 
     def as_user(self, command):
@@ -1298,67 +1289,13 @@ class Guest:
                                        "vm_image": str(path), "vm_image_sha256": tests["vm_image_sha256"]})
         print("PASS test images")
 
-    def build_cache(self):
-        """Use the host's build cache when the run has one and sccache can reach it.
-
-        sccache refuses to start when it cannot read its storage, and every compilation then
-        fails, so the check is starting it: a cache that is down, or a wrong password, gives an
-        uncached build instead of a failed one."""
-        sccache_config = self.workspace / SCCACHE_CONFIG_FILE
-        sccache_config.unlink(missing_ok=True)
-        if "build_cache" not in self.config:
-            self.record_results("build_cache", {"status": "off"})
-            print("Build cache: off")
-            return
-        cache = self.config["build_cache"]
-        binary = self.workspace / SCCACHE_BINARY
-        if not binary.is_file():
-            archive = self.workspace / "sccache.tar.gz"
-            self.command(["curl", "-fsSL", "--proto", "=https", "--tlsv1.2", "-o", str(archive), cache["url"]],
-                         timeout=self.timeouts["download"])
-            require(digest(archive) == cache["sha256"], "sccache archive checksum mismatch")
-            # The archive holds one directory, named as the archive is, with the binary in it.
-            member = cache["url"].rsplit("/", 1)[1].removesuffix(".tar.gz") + "/sccache"
-            with tarfile.open(archive, "r:gz") as stream:
-                binary.parent.mkdir(exist_ok=True)
-                binary.write_bytes(stream.extractfile(member).read())
-            binary.chmod(0o755)
-        sccache_config.touch(mode=0o600)
-        sccache_config.write_text(toml_document({"cache.redis": {
-            "endpoint": cache["endpoint"], "password": self.credentials["build_cache_password"]}}))
-        user = self.login_user()
-        os.chown(sccache_config, user.pw_uid, user.pw_gid)
-        # A rerun finds the previous run's server still running with its old statistics.
-        self.command(self.as_user([str(binary), "--stop-server"]), check=False, display=False)
-        code, output = self.command(self.as_user([str(binary), "--start-server"]), check=False, display=False)
-        if code:
-            sccache_config.unlink()
-            self.record_results("build_cache", {"status": "unavailable", "endpoint": cache["endpoint"],
-                                                "error": self.redact(output.strip())})
-            print(f"Build cache at {cache['endpoint']} unavailable; building uncached:\n{self.redact(output)}")
-            return
-        print(f"Build cache: {cache['endpoint']}")
-
-    def build_cache_statistics(self):
-        if not (self.workspace / SCCACHE_CONFIG_FILE).is_file():
-            return
-        _, output = self.command(self.as_user([str(self.workspace / SCCACHE_BINARY), "--show-stats",
-                                               "--stats-format=json"]), display=False)
-        statistics = json.loads(output)["stats"]
-        hits = sum(statistics["cache_hits"]["counts"].values())
-        misses = sum(statistics["cache_misses"]["counts"].values())
-        self.record_results("build_cache", {"status": f"{hits} hits, {misses} misses", "hits": hits,
-                                            "misses": misses, "endpoint": self.config["build_cache"]["endpoint"]})
-
     def build_tests(self):
         # One build for the workspace. Building a crate alone with `-p` resolves its dependencies'
         # features for that crate only, which rebuilds them; the integration tests instead run the
         # executables this build made.
-        self.build_cache()
         command = ["cargo", "test", "--workspace", "--locked", "--no-run",
                    "--message-format=json-render-diagnostics"]
         code, output = self.logged("build-workspace", self.as_user(command), self.timeouts["build"])
-        self.build_cache_statistics()
         require(code == 0, "build-workspace failed")
         crates = self.config["tests"]["integration_crates"]
         executables = test_executables(output, crates)
@@ -1752,42 +1689,12 @@ class GuestTests(unittest.TestCase):
 
     def test_every_credential_is_redacted_from_guest_output(self):
         credentials = {"admin_password": "a-login-secret", "device_password": "Dp1!device-secret",
-                       "build_cache_password": "cache-secret", "tailnet_auth_key": "tskey-test"}
+                       "tailnet_auth_key": "tskey-test"}
         with tempfile.TemporaryDirectory() as directory:
             config = Path(directory) / "guest.toml"
             config.write_text(toml_document({"guest": {}, "timeouts": {}, "credentials": credentials}))
             guest = Guest(config)
-        self.assertEqual(guest.redact(" ".join(credentials.values())), " ".join(["[REDACTED]"] * 4))
-
-    def cache_guest(self, workspace, build_cache=True):
-        guest = Guest.__new__(Guest)
-        guest.workspace = workspace
-        guest.config = {"tests": {}}
-        if build_cache:
-            guest.config["build_cache"] = {"endpoint": "redis://192.0.2.10:6379",
-                                           "url": "https://example.invalid/sccache-v0-x.tar.gz", "sha256": "0" * 64}
-        guest.credentials = {"build_cache_password": "cache-secret"}
-        guest.passwords = ["cache-secret"]
-        guest.timeouts = {"download": 1}
-        return guest
-
-    def test_unusable_build_cache_builds_uncached(self):
-        account = pwd.struct_passwd(("tester", "x", os.getuid(), os.getgid(), "", "/home/tester", "/bin/bash"))
-        with tempfile.TemporaryDirectory() as directory:
-            workspace = Path(directory)
-            (workspace / "tools").mkdir()
-            (workspace / SCCACHE_BINARY).write_text("binary")
-            guest = self.cache_guest(workspace)
-            failure = (2, "sccache: error: Server startup failed for cache-secret")
-            with patch.dict(os.environ, {"SUDO_USER": "tester"}), \
-                 patch.object(pwd, "getpwnam", return_value=account), \
-                 patch.object(Guest, "record_results") as record, \
-                 patch.object(Guest, "command", side_effect=[(0, ""), failure]):
-                guest.build_cache()
-            self.assertFalse((workspace / SCCACHE_CONFIG_FILE).exists())
-            section, values = record.call_args.args
-            self.assertEqual((section, values["status"]), ("build_cache", "unavailable"))
-            self.assertNotIn("cache-secret", values["error"])
+        self.assertEqual(guest.redact(" ".join(credentials.values())), " ".join(["[REDACTED]"] * 3))
 
     def test_binary_version_requires_exact_match(self):
         validate_binary_version("sherpad", "v0.5.35", "sherpad 0.5.35\n")

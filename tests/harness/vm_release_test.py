@@ -29,7 +29,6 @@ from unittest.mock import patch
 import uuid
 from urllib.parse import urlsplit
 
-import build_cache
 from host_memory import (MACHINE_SLICE_EVENTS, MEMORY_REFUSED_EXIT, OOM_KILL, SHERPA_MEMORY_REFUSED, UP_REFUSED,
                          classify_guest_loss, domain_stopped, memory_refusal, oom_kills)
 from vm_release_guest import release_numbers, validate_upgrade_evidence
@@ -435,8 +434,7 @@ class Runner:
             if validate["uuid"] != runner.guest_uuid or validate["nonce"] != runner.run_id:
                 raise ValueError("Refusing cleanup: guest payload identity changed")
             runner.remote_directory = validate["workspace"]
-            runner.secrets = [data["credentials"][key] for key in ("admin_password", "build_cache_password",
-                                                                   "tailnet_auth_key")
+            runner.secrets = [data["credentials"][key] for key in ("admin_password", "tailnet_auth_key")
                               if key in data["credentials"]]
         return runner
 
@@ -774,13 +772,6 @@ class Runner:
             payload["baseline"] = dict(self.report["baseline"])
         if self.report["run"]["scenario"] == "code":
             payload["tests"] = {**self.config["tests"], "source_sha256": self.report["source"]["archive_sha256"]}
-            cache_password = build_cache.password()
-            if cache_password:
-                settings = build_cache.load_settings()
-                self.secrets.append(cache_password)
-                payload["credentials"]["build_cache_password"] = cache_password
-                payload["build_cache"] = {"endpoint": build_cache.endpoint(settings, build_cache.server_address()),
-                                          **settings["sccache"]}
             tailnet_key = os.environ.get(TAILNET_KEY_VARIABLE, "")
             if tailnet_key:
                 self.secrets.append(tailnet_key)
