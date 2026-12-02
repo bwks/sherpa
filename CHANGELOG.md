@@ -2,6 +2,20 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.9.9] - 2026-12-02
+
+### Bug Fixes
+
+- Refuse labs on update only across the kind-folder move (#1009) by @bwks ([de88a57](https://github.com/bwks/sherpa/commit/de88a57944890aff68406d0f14b09d3545e042c4))
+
+### Miscellaneous
+
+- Remove the agent bus (#1013) by @bwks ([c0da7ea](https://github.com/bwks/sherpa/commit/c0da7eab590b3e6aa195402639cd5bdda7425b2d))
+
+### Testing
+
+- Remove the host build cache by @bwks ([ea965fd](https://github.com/bwks/sherpa/commit/ea965fd442b2ef337ba78988c293d23ad5db1b83))
+
 ## [0.9.8] - 2026-12-01
 
 ### Upgrade notes
