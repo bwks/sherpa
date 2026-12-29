@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use bollard::Docker;
+use firecracker::FirecrackerClient;
 
 use crate::daemon::sandbox_disks::SandboxDiskLocks;
 use crate::services::progress::ProgressSender;
@@ -20,6 +21,7 @@ pub(super) struct LabBuild<'a> {
     pub(super) docker_conn: &'a Arc<Docker>,
     pub(super) qemu_conn: &'a Arc<QemuConnection>,
     pub(super) qemu: &'a Arc<Qemu>,
+    pub(super) firecracker: &'a Arc<FirecrackerClient>,
     pub(super) config: &'a Config,
     pub(super) sandbox_disk_locks: &'a SandboxDiskLocks,
     pub(super) progress: &'a ProgressSender,

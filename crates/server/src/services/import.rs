@@ -109,7 +109,7 @@ pub async fn import_image(
         NodeKind::Container => {
             import_container_image(&request, db_config, request_default, state, &progress).await
         }
-        NodeKind::VirtualMachine | NodeKind::Unikernel => {
+        NodeKind::VirtualMachine | NodeKind::Unikernel | NodeKind::MicroVm => {
             import_disk_image(
                 &request,
                 db_config,
@@ -224,7 +224,7 @@ async fn import_disk_image(
     progress: &ProgressSender,
 ) -> Result<ImportResponse> {
     let kind = db_config.kind();
-    let filename = image_filename(&db_config.settings)
+    let filename = image_filename(db_config.model, &db_config.settings)
         .with_context(|| format!("{} is a container image, which has no disk", request.model))?;
     let version_dir = paths.disk_version_dir(request.model, kind, &request.version)?;
     let version_disk = version_dir.join(filename);
@@ -244,7 +244,7 @@ async fn import_disk_image(
             None
         }
         existing => {
-            if existing == ExistingDisk::Different {
+            if existing == ExistingDisk::Different && kind != NodeKind::MicroVm {
                 ensure_disk_replaceable(pool, &version_dir, &version_disk, progress)?;
             }
             Some(copy_disk_into_place(request, paths, &version_dir, &version_disk, progress).await?)
@@ -442,7 +442,11 @@ pub async fn scan_images(
     let wants = |kind: NodeKind| request.kind.as_ref().is_none_or(|k| *k == kind);
 
     let mut tally = ScanTally::default();
-    if target.is_none() && (wants(NodeKind::VirtualMachine) || wants(NodeKind::Unikernel)) {
+    if target.is_none()
+        && (wants(NodeKind::VirtualMachine)
+            || wants(NodeKind::Unikernel)
+            || wants(NodeKind::MicroVm))
+    {
         scan_disk_images(&request, state, &mut tally).await?;
     }
     if wants(NodeKind::Container) {
@@ -562,7 +566,7 @@ async fn scan_version_dirs(
             return Ok(());
         }
     };
-    let filename = image_filename(&scan.config.settings).with_context(|| {
+    let filename = image_filename(scan.config.model, &scan.config.settings).with_context(|| {
         format!(
             "{} is a container image, which has no disk",
             scan.model_kind
@@ -1089,7 +1093,7 @@ async fn download_disk_image(
     progress: &ProgressSender,
 ) -> Result<ImportResponse> {
     let kind = db_config.kind();
-    let filename = image_filename(&db_config.settings)
+    let filename = image_filename(db_config.model, &db_config.settings)
         .with_context(|| format!("{} is a container image, which has no disk", request.model))?;
     let version_dir = paths.disk_version_dir(request.model, kind, &request.version)?;
     let version_disk = version_dir.join(filename);
@@ -1395,7 +1399,7 @@ mod tests {
         let config = ModelKind::default_for(NodeModel::UbuntuLinux).node_config();
         paths
             .version_dir(config.model, ImageKind::VirtualMachine, version)
-            .join(image_filename(&config.settings).unwrap())
+            .join(image_filename(config.model, &config.settings).unwrap())
     }
 
     async fn schema_db() -> Database {

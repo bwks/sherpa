@@ -277,10 +277,11 @@ async fn write_talos_clusters(conn: &Connection, lab_key: &str, manifest: &Manif
 }
 
 /// The node's one-per-node parameters in `update_node.sql`'s order, under `key`.
-fn node_values(key: &str, node: &Node) -> Result<[Value; 27]> {
+fn node_values(key: &str, node: &Node) -> Result<[Value; 29]> {
     let topology = node.cpu.topology.as_ref();
     let vm = node.vm.as_ref();
     let container = node.container.as_ref();
+    let micro_vm = node.micro_vm.as_ref();
     Ok([
         key.into(),
         node.image.as_deref().into(),
@@ -319,6 +320,12 @@ fn node_values(key: &str, node: &Node) -> Result<[Value; 27]> {
         node.unikernel
             .as_ref()
             .and_then(|unikernel| unikernel.cmdline.as_deref())
+            .into(),
+        micro_vm
+            .and_then(|micro_vm| micro_vm.kernel.as_deref())
+            .into(),
+        micro_vm
+            .and_then(|micro_vm| micro_vm.boot_args.as_deref())
             .into(),
     ])
 }

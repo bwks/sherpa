@@ -26,8 +26,8 @@ pub fn validate_node_image_update(model_kind: ModelKind, image: &NodeConfig) -> 
     }
     validate_cpu_count(image.cpu.count)?;
     validate_memory(image.memory)?;
-    if let Some(device) = image.interface_device() {
-        validate_interface_mtu(device.mtu)?;
+    if let Some(mtu) = image.interface_mtu() {
+        validate_interface_mtu(mtu)?;
     }
     validate_image_version(&image.version)?;
     Ok(())
@@ -174,6 +174,10 @@ mod tests {
             }
             KindSettings::Container(container) => container.ztp.method = ztp,
             KindSettings::Unikernel(unikernel) => unikernel.interfaces.mtu = mtu,
+            KindSettings::MicroVm(micro_vm) => {
+                micro_vm.ztp.method = ztp;
+                micro_vm.interfaces.mtu = mtu;
+            }
         }
         image
     }

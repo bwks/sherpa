@@ -265,6 +265,7 @@ async fn pull_image(
             .await
         }
         NodeKind::Unikernel => bail!("Image pull is not supported for unikernel models"),
+        NodeKind::MicroVm => bail!("Image pull is not supported for microVM models; use import"),
     }
 }
 
@@ -450,7 +451,9 @@ async fn delete_image(
                 );
                 let image_label = match response.kind {
                     data::NodeKind::Container => "Docker Image Deleted",
-                    data::NodeKind::VirtualMachine | data::NodeKind::Unikernel => "Disk Deleted",
+                    data::NodeKind::VirtualMachine
+                    | data::NodeKind::Unikernel
+                    | data::NodeKind::MicroVm => "Disk Deleted",
                 };
                 println!(
                     "   {image_label}: {}",

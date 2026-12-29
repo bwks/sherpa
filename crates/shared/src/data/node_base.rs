@@ -12,8 +12,9 @@ use super::interface::MgmtInterfaces;
 use super::node::{
     BiosTypes, BootDiskSettings, CdromSettings, ContainerSettings, CpuArchitecture, CpuSettings,
     InterfaceDeviceSettings, InterfaceSettings, InterfaceType, KindSettings, MachineSettings,
-    MachineType, NodeConfig, NodeModel, OsVariant, UnikernelBootMode, UnikernelCpuSettings,
-    UnikernelMachineSettings, UnikernelSettings, VmCpuSettings, VmSettings, Ztp, ZtpSettings,
+    MachineType, MicroVmInterfaceSettings, MicroVmSettings, NodeConfig, NodeModel, OsVariant,
+    UnikernelBootMode, UnikernelCpuSettings, UnikernelMachineSettings, UnikernelSettings,
+    VmCpuSettings, VmSettings, Ztp, ZtpSettings,
 };
 use crate::konst::{MTU_JUMBO_INT, MTU_STD};
 
@@ -186,5 +187,34 @@ pub(super) fn unikernel(model: NodeModel, boot_mode: UnikernelBootMode) -> NodeC
                 mtu: MTU_STD,
             },
         }),
+    )
+}
+
+/// The `micro_vm` group of a Linux microVM provisioned by cloud-init over a `NoCloud` drive:
+/// default shared kernel and boot args, jumbo-MTU virtio interfaces, and cloud-init ZTP.
+#[must_use]
+pub(super) fn micro_vm_settings() -> MicroVmSettings {
+    MicroVmSettings {
+        kernel: None,
+        boot_args: None,
+        interfaces: MicroVmInterfaceSettings { mtu: MTU_JUMBO_INT },
+        ztp: ZtpSettings {
+            method: Ztp::CloudInit,
+        },
+    }
+}
+
+/// A Firecracker Linux microVM: one vCPU, 512 MiB, and one data interface after `eth0`.
+#[must_use]
+pub(super) fn micro_vm(model: NodeModel) -> NodeConfig {
+    image(
+        model,
+        512,
+        InterfaceSettings {
+            data_count: 1,
+            management: MgmtInterfaces::Eth0,
+            reserved_count: 0,
+        },
+        KindSettings::MicroVm(micro_vm_settings()),
     )
 }

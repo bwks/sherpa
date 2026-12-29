@@ -340,8 +340,8 @@ download_binaries() {
 
     DOWNLOAD_DIR=$(mktemp -d)
 
-    # sherpad is required; sherpa is optional
-    local binaries="sherpad sherpa"
+    # sherpad is required; sherpa and sherpa-fcmd are optional
+    local binaries="sherpad sherpa sherpa-fcmd"
     local required_binaries="sherpad"
 
     for binary in $binaries; do
@@ -529,6 +529,10 @@ ensure_symlinks() {
         ln -sf "${SHERPA_BIN_DIR}/sherpa" /usr/local/bin/sherpa
     fi
 
+    if [ -x "${SHERPA_BIN_DIR}/sherpa-fcmd" ]; then
+        ln -sf "${SHERPA_BIN_DIR}/sherpa-fcmd" /usr/local/bin/sherpa-fcmd
+    fi
+
     print_success "Symlinks up to date"
 }
 
@@ -653,7 +657,13 @@ check_no_labs() {
 # The folders only root may change, base folder first: the base folder, the folder of the
 # binaries systemd runs, and the folder above the storage pool. Each is root's, 0755.
 root_folders() {
-    printf '%s\n' "${SHERPA_BASE_DIR}" "${SHERPA_BASE_DIR}/bin" "${SHERPA_BASE_DIR}/libvirt"
+    printf '%s\n' \
+        "${SHERPA_BASE_DIR}" \
+        "${SHERPA_BASE_DIR}/bin" \
+        "${SHERPA_BASE_DIR}/libvirt" \
+        "${SHERPA_BASE_DIR}/firecracker" \
+        "${SHERPA_BASE_DIR}/firecracker/state" \
+        "${SHERPA_BASE_DIR}/jailer"
 }
 
 # The folders sherpad writes, owned by sherpa, one per line: path, mode, group, and whether a
@@ -667,6 +677,7 @@ ${SHERPA_BASE_DIR}/logs 750 sherpa set
 ${SHERPA_BASE_DIR}/db 750 sherpa set
 ${SHERPA_BASE_DIR}/labs 2750 sherpa set
 ${SHERPA_BASE_DIR}/libvirt/images 2750 kvm set
+${SHERPA_BASE_DIR}/firecracker/disks 750 sherpa set
 ${SHERPA_BASE_DIR}/.secret 700 sherpa keep
 ${SHERPA_BASE_DIR}/.certs 700 sherpa keep
 ${SHERPA_BASE_DIR}/images 775 sherpa keep
@@ -1180,7 +1191,7 @@ main() {
     secure_config_files
     ensure_runtime_directory
     start_sherpad
-    rm -f "${SHERPA_BIN_DIR}/sherpad.previous" "${SHERPA_BIN_DIR}/sherpa.previous"
+    rm -f "${SHERPA_BIN_DIR}/sherpad.previous" "${SHERPA_BIN_DIR}/sherpa.previous" "${SHERPA_BIN_DIR}/sherpa-fcmd.previous"
     remove_server_ssh_key
     verify_update
 

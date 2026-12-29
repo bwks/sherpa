@@ -98,7 +98,7 @@ pub async fn run_scanner(state: AppState, cancel: CancellationToken) {
 /// Execute a single scan cycle: query runtimes, then scan every lab.
 #[instrument(skip_all, level = "debug")]
 async fn scan_cycle(state: &AppState) -> Result<()> {
-    let snapshot = query_runtimes(&state.docker, &state.qemu).await;
+    let snapshot = query_runtimes(&state.docker, &state.qemu, &state.firecracker).await;
 
     let labs = db::list_labs(&state.db)
         .await
@@ -151,7 +151,7 @@ async fn scan_lab(state: &AppState, lab: &DbLab, snapshot: &Runtimes) -> Result<
     if let Some(observed) = lab_operations::try_observe(&lab.lab_id) {
         // Under the hold: what an operation wrote before it ended is in the database, and what
         // it did to the runtimes is in this query.
-        let runtimes = query_runtimes(&state.docker, &state.qemu).await;
+        let runtimes = query_runtimes(&state.docker, &state.qemu, &state.firecracker).await;
         let nodes = db::list_nodes_by_lab(&state.db, lab_record_id.clone())
             .await
             .context("Failed to list nodes for lab")?;
@@ -879,6 +879,7 @@ mod tests {
                 ("stopped-lab".to_string(), VIR_DOMAIN_SHUTOFF),
             ])),
             containers: Some(HashMap::new()),
+            micro_vms: Some(HashMap::new()),
         };
 
         let probed = keyless_running_sandboxes(&scanned, &vm_sandboxes, &snapshot);
@@ -910,6 +911,7 @@ mod tests {
                 ("r2-lab".to_string(), ContainerStateStatusEnum::EXITED),
                 ("r3-lab".to_string(), ContainerStateStatusEnum::RUNNING),
             ])),
+            micro_vms: Some(HashMap::new()),
         };
         let host = FakeHost {
             management_veths: HashMap::from([
@@ -949,6 +951,7 @@ mod tests {
                 ("gone-lab".to_string(), ContainerStateStatusEnum::RUNNING),
                 ("r1-lab".to_string(), ContainerStateStatusEnum::RUNNING),
             ])),
+            micro_vms: Some(HashMap::new()),
         };
         let host = FakeHost {
             management_veths: HashMap::from([("r1-lab".to_string(), 11)]),
@@ -1030,6 +1033,7 @@ config = "vault.hcl"
         Runtimes {
             domains: Some(HashMap::new()),
             containers: Some(running.chain(stopped).collect()),
+            micro_vms: Some(HashMap::new()),
         }
     }
 

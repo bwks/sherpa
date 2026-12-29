@@ -68,6 +68,16 @@
                 <span class="text-sm text-body font-medium">{% if let Some(repo) = container.repo %}{{ repo }}{% else %}none{% endif %}</span>
             </div>
             {% endif %}
+            {% if let Some(micro_vm) = config.micro_vm() %}
+            <div class="flex flex-col gap-1">
+                <span class="text-xs font-semibold text-muted uppercase tracking-wide">Kernel:</span>
+                <span class="text-sm text-body font-medium">{% if let Some(kernel) = micro_vm.kernel %}{{ kernel }}{% else %}default{% endif %}</span>
+            </div>
+            <div class="flex flex-col gap-1">
+                <span class="text-xs font-semibold text-muted uppercase tracking-wide">Boot Args:</span>
+                <span class="text-sm text-body font-medium font-mono">{% if let Some(boot_args) = micro_vm.boot_args %}{{ boot_args }}{% else %}default{% endif %}</span>
+            </div>
+            {% endif %}
         </div>
     </div>
 
@@ -183,9 +193,11 @@
                 <span class="text-xs font-semibold text-muted uppercase tracking-wide">Interface Type:</span>
                 <span class="text-sm text-body font-medium">{{ device.kind }}</span>
             </div>
+            {% endif %}
+            {% if let Some(mtu) = config.interface_mtu() %}
             <div class="flex flex-col gap-1">
                 <span class="text-xs font-semibold text-muted uppercase tracking-wide">Interface MTU:</span>
-                <span class="text-sm text-body font-medium">{{ device.mtu }}</span>
+                <span class="text-sm text-body font-medium">{{ mtu }}</span>
             </div>
             {% endif %}
         </div>

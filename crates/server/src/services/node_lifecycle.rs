@@ -21,6 +21,7 @@ use std::sync::Arc;
 use anyhow::{Context, Result, bail};
 use bollard::Docker;
 use bollard::secret::ContainerStateStatusEnum;
+use firecracker::{FirecrackerClient, FirecrackerError, MicroVmState};
 use libvirt::Qemu;
 use shared::data::{
     DbNode, Halt, NodeKind, NodeState, Observation, OperationEvent, RecordId, Runtime,
@@ -40,6 +41,7 @@ use crate::services::lab_operations::{LabOperation, ObservedLab};
 pub(crate) struct Runtimes {
     pub(crate) domains: Option<HashMap<String, u32>>,
     pub(crate) containers: Option<HashMap<String, ContainerStateStatusEnum>>,
+    pub(crate) micro_vms: Option<HashMap<String, MicroVmState>>,
 }
 
 /// How often a write that lost a race to another writer is tried again.
@@ -76,6 +78,17 @@ pub fn container_runtime(status: Option<ContainerStateStatusEnum>) -> Runtime {
         Some(ContainerStateStatusEnum::RESTARTING) => Runtime::Transitional("restarting"),
         Some(ContainerStateStatusEnum::REMOVING) => Runtime::Transitional("being removed"),
         Some(ContainerStateStatusEnum::EMPTY) => Runtime::Transitional("in no state"),
+    }
+}
+
+/// What a Firecracker microVM's state means for a node. `None` is a microVM that does not exist.
+#[must_use]
+pub fn firecracker_runtime(state: Option<MicroVmState>) -> Runtime {
+    match state {
+        None => Runtime::Absent,
+        Some(MicroVmState::Running) => Runtime::Running,
+        Some(MicroVmState::Stopped) => Runtime::Stopped(Halt::Off),
+        Some(MicroVmState::Crashed) => Runtime::Faulted("crashed"),
     }
 }
 
@@ -116,8 +129,13 @@ impl Runtimes {
         self.domains.is_some() && self.containers.is_some()
     }
 
-    /// What the runtime reports for the node of `kind` whose domain or container is named
-    /// `runtime_name`, or `None` when its runtime was not queried.
+    /// Whether `sherpa-fcmd` answered.
+    pub(crate) fn micro_vms_answered(&self) -> bool {
+        self.micro_vms.is_some()
+    }
+
+    /// What the runtime reports for the node of `kind` whose domain, container, or microVM is
+    /// named `runtime_name`, or `None` when its runtime was not queried.
     pub(crate) fn runtime_of(&self, kind: NodeKind, runtime_name: &str) -> Option<Runtime> {
         Some(match kind {
             NodeKind::VirtualMachine | NodeKind::Unikernel => {
@@ -126,16 +144,25 @@ impl Runtimes {
             NodeKind::Container => {
                 container_runtime(self.containers.as_ref()?.get(runtime_name).copied())
             }
+            NodeKind::MicroVm => {
+                firecracker_runtime(self.micro_vms.as_ref()?.get(runtime_name).copied())
+            }
         })
     }
 }
 
-/// Query libvirt and Docker at the same time, for every domain's and container's state.
+/// Query libvirt, Docker, and `sherpa-fcmd` at the same time, for every domain's, container's,
+/// and microVM's state.
 #[instrument(skip_all, level = "debug")]
-pub(crate) async fn query_runtimes(docker: &Docker, qemu: &Arc<Qemu>) -> Runtimes {
-    let (domains, containers) = tokio::join!(
+pub(crate) async fn query_runtimes(
+    docker: &Docker,
+    qemu: &Arc<Qemu>,
+    firecracker: &FirecrackerClient,
+) -> Runtimes {
+    let (domains, containers, micro_vms) = tokio::join!(
         query_libvirt_states(Arc::clone(qemu)),
         container_states(docker),
+        query_firecracker_states(firecracker),
     );
     Runtimes {
         domains: domains
@@ -144,6 +171,30 @@ pub(crate) async fn query_runtimes(docker: &Docker, qemu: &Arc<Qemu>) -> Runtime
         containers: containers
             .inspect_err(|e| tracing::error!(error = %e, "Failed to query Docker states"))
             .ok(),
+        micro_vms,
+    }
+}
+
+/// Query `sherpa-fcmd` for all microVM states. Returns `None` when `sherpa-fcmd` cannot be
+/// reached so existing microVM nodes keep their recorded state.
+async fn query_firecracker_states(
+    firecracker: &FirecrackerClient,
+) -> Option<HashMap<String, MicroVmState>> {
+    match firecracker.list_vms().await {
+        Ok(vms) => Some(vms.into_iter().map(|vm| (vm.id, vm.state)).collect()),
+        Err(error)
+            if matches!(
+                error.downcast_ref::<FirecrackerError>(),
+                Some(FirecrackerError::DaemonUnavailable { .. })
+            ) =>
+        {
+            tracing::trace!("sherpa-fcmd unavailable during runtime query");
+            None
+        }
+        Err(error) => {
+            tracing::error!(error = %error, "Failed to query Firecracker microVM states");
+            None
+        }
     }
 }
 
@@ -256,6 +307,7 @@ pub(crate) mod tests {
         let runtimes = Runtimes {
             domains: None,
             containers: Some(containers),
+            micro_vms: None,
         };
         // libvirt did not answer: its nodes are undecided, not missing.
         assert_eq!(

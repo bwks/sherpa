@@ -3,9 +3,10 @@ use axum::routing::get;
 use bollard::Docker;
 use dashmap::DashMap;
 use db::SecretKey;
+use firecracker::FirecrackerClient;
 use libvirt::Qemu;
 use shared::data::{
-    Config, HostMemorySettings, OtelConfig, ScannerConfig, ServerConnection,
+    Config, FirecrackerSettings, HostMemorySettings, OtelConfig, ScannerConfig, ServerConnection,
     TailscaleGatewaySettings, TlsConfig, VmProviders,
 };
 use std::net::{Ipv4Addr, SocketAddr};
@@ -69,6 +70,7 @@ impl TestServer {
 
         let docker = Docker::connect_with_local_defaults()?;
         let qemu = Qemu::default();
+        let firecracker = FirecrackerClient::new(&config.firecracker.socket_path);
 
         let jwt_secret: Vec<u8> = (0..32).map(|_| rand::random::<u8>()).collect();
 
@@ -77,6 +79,7 @@ impl TestServer {
             db: db.clone(),
             qemu: Arc::new(qemu),
             docker: Arc::new(docker),
+            firecracker: Arc::new(firecracker),
             config: Arc::new(config),
             jwt_secret: Arc::new(jwt_secret),
             metrics: Metrics::noop(),
@@ -147,6 +150,7 @@ pub fn test_config() -> Result<Config> {
         },
         tailscale: TailscaleGatewaySettings::default(),
         host_memory: HostMemorySettings::default(),
+        firecracker: FirecrackerSettings::default(),
     })
 }
 

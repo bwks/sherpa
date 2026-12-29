@@ -1,6 +1,7 @@
 use anyhow::{Context, Result, bail};
 use bollard::Docker;
 use dashmap::DashMap;
+use firecracker::FirecrackerClient;
 use libvirt::Qemu;
 use shared::data::{Config, UpRequest};
 use shared::konst::{ADMIN_USERNAME, SHERPA_DB_FILE_PATH};
@@ -80,6 +81,7 @@ pub struct AppState {
     pub db: db::Database,
     pub qemu: Arc<Qemu>,
     pub docker: Arc<Docker>,
+    pub firecracker: Arc<FirecrackerClient>,
     pub config: Arc<Config>,
     pub jwt_secret: Arc<Vec<u8>>,
     pub metrics: Metrics,
@@ -146,11 +148,19 @@ impl AppState {
 
         tracing::info!("Connected to Docker daemon");
 
+        // Initialize Firecracker daemon client (lazily connects when microVMs are used)
+        let firecracker = FirecrackerClient::new(&config.firecracker.socket_path);
+        tracing::info!(
+            socket = %config.firecracker.socket_path,
+            "Initialized Firecracker daemon client"
+        );
+
         Ok(Self {
             connections: create_registry(),
             db,
             qemu: Arc::new(qemu),
             docker: Arc::new(docker),
+            firecracker: Arc::new(firecracker),
             config: Arc::new(config),
             jwt_secret: Arc::new(jwt_secret),
             metrics,

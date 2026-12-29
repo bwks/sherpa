@@ -13,8 +13,8 @@ use crate::provisioner::Provisioner;
 
 /// A node in the manifest: `[[nodes]]`. The settings are grouped; `cpu`, `numa`, `boot_disk`,
 /// `interfaces`, `ztp` and `ready_check` are shared by the kinds that take them, and
-/// `vm`, `container` and `unikernel` hold the settings of one kind. Every setting is optional:
-/// one left out keeps the image's value. Unknown keys, such as the flat keys of earlier
+/// `vm`, `container`, `unikernel` and `micro_vm` hold the settings of one kind. Every setting is
+/// optional: one left out keeps the image's value. Unknown keys, such as the flat keys of earlier
 /// manifests, are refused.
 #[derive(Clone, Debug, Deserialize, Default, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -40,6 +40,7 @@ pub struct Node {
     pub vm: Option<NodeVm>,
     pub container: Option<NodeContainer>,
     pub unikernel: Option<NodeUnikernel>,
+    pub micro_vm: Option<NodeMicroVm>,
     pub environment_variables: Option<Vec<String>>,
     pub text_files: Option<Vec<TextFile>>,
     pub systemd_units: Option<Vec<SystemdUnit>>,
@@ -101,6 +102,14 @@ pub struct NodeUnikernel {
     pub cmdline: Option<String>,
 }
 
+/// `[nodes.micro_vm]`: settings only a Firecracker microVM takes.
+#[derive(Clone, Debug, Deserialize, Default, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct NodeMicroVm {
+    pub kernel: Option<String>,
+    pub boot_args: Option<String>,
+}
+
 /// A manifest node as one node of its lab: its settings grouped as in the manifest, its
 /// addresses, and the contents of the files and scripts the client read.
 #[derive(Clone, Debug, Deserialize, Default, Serialize, PartialEq)]
@@ -120,6 +129,7 @@ pub struct NodeExpanded {
     pub vm: Option<NodeVm>,
     pub container: Option<NodeContainer>,
     pub unikernel: Option<NodeUnikernel>,
+    pub micro_vm: Option<NodeMicroVm>,
     pub ipv4_address: Option<Ipv4Addr>,
     pub ipv6_address: Option<Ipv6Addr>,
     pub environment_variables: Option<Vec<String>>,
@@ -159,6 +169,7 @@ impl NodeExpanded {
             vm: node.vm.clone(),
             container: node.container.clone(),
             unikernel: node.unikernel.clone(),
+            micro_vm: node.micro_vm.clone(),
             ipv4_address: None,
             ipv6_address: None,
             environment_variables: node.environment_variables.clone(),

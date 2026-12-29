@@ -1,9 +1,10 @@
 use anyhow::{Context, Result, anyhow};
+use firecracker::MicroVmState;
 use futures::future::join_all;
 use libvirt::ConsoleSockets;
 use opentelemetry::KeyValue;
 use shared::data::{
-    self, DbLab, Halt, LabNodeActionResponse, ModelKind, NodeActionResult, NodeKind,
+    self, DbLab, Halt, LabNodeActionResponse, ModelKind, NodeActionResult, NodeKind, NodeModel,
     OperationEvent, RecordId, Runtime, StatusKind, TailnetAuthKey, TailnetStatus,
 };
 use shared::konst::{READINESS_TIMEOUT, SHERPA_LABS_PATH};
@@ -25,6 +26,7 @@ use super::lab_definition::stored_definition;
 use super::lab_lifecycle;
 use super::lab_nodes::{load_target_nodes, refuse_nodes_without_sandbox};
 use super::lab_operations::{self, LabOperation, Operation};
+use super::micro_vm;
 use super::node_lifecycle::{self, query_runtimes};
 use super::node_ops::{self, VmReadiness};
 use super::p2p_links::{
@@ -166,22 +168,21 @@ pub async fn start_lab_nodes(
 
         let node_name = node.name.clone();
         let node_id = node.id.clone();
+        let lab_id_owned = lab_id.to_owned();
         let state = state.clone();
         let sockets = console::console_sockets(lab_id, node.index);
 
         futures.push(async move {
-            let outcome = match (kind, sockets) {
-                (NodeKind::VirtualMachine | NodeKind::Unikernel, Ok(sockets)) => {
-                    start_vm(&device_name, sockets, &state).await
-                }
-                (NodeKind::VirtualMachine | NodeKind::Unikernel, Err(error)) => {
-                    StartOutcome::Failed(
-                        Unexpected::log(&error, "Failed to start a node").to_string(),
-                    )
-                }
-                (NodeKind::Container, _) => start_container_node(&device_name, model, &state).await,
-            };
-
+            let outcome = start_node_by_kind(
+                kind,
+                model,
+                &device_name,
+                &lab_id_owned,
+                &node_name,
+                sockets,
+                &state,
+            )
+            .await;
             (outcome, node_name, node_id, kind)
         });
     }
@@ -250,15 +251,39 @@ async fn admit_stopped_nodes(
         .connect()
         .context("Failed to connect to libvirt")?;
     admission::admit_stopped_nodes(
-        &state.db,
-        &conn,
-        &state.docker,
+        &admission::AdmissionHost {
+            db: &state.db,
+            qemu_conn: &conn,
+            docker: &state.docker,
+            firecracker: &state.firecracker,
+        },
         requester,
         state.config.host_memory,
         lab_id,
         target_nodes,
     )
     .await
+}
+
+async fn start_node_by_kind(
+    kind: NodeKind,
+    model: NodeModel,
+    device_name: &str,
+    lab_id: &str,
+    node_name: &str,
+    sockets: Result<ConsoleSockets>,
+    state: &AppState,
+) -> StartOutcome {
+    match (kind, sockets) {
+        (NodeKind::VirtualMachine | NodeKind::Unikernel, Ok(sockets)) => {
+            start_vm(device_name, sockets, state).await
+        }
+        (NodeKind::VirtualMachine | NodeKind::Unikernel, Err(error)) => {
+            StartOutcome::Failed(Unexpected::log(&error, "Failed to start a node").to_string())
+        }
+        (NodeKind::Container, _) => start_container_node(device_name, model, state).await,
+        (NodeKind::MicroVm, _) => start_micro_vm(device_name, lab_id, node_name, state).await,
+    }
 }
 
 /// Bring the lab's router back, and report what was done to it, if anything.
@@ -486,7 +511,7 @@ fn readiness_check(
         NodeKind::Unikernel => Some(ReadinessCheck::Unikernel {
             ready_port: ready_check.port,
         }),
-        NodeKind::VirtualMachine | NodeKind::Container => {
+        NodeKind::VirtualMachine | NodeKind::Container | NodeKind::MicroVm => {
             ready_check.port.map(|port| ReadinessCheck::Port {
                 port,
                 sshd_marker: ready_check.sshd_marker,
@@ -828,6 +853,45 @@ async fn start_vm(device_name: &str, sockets: ConsoleSockets, state: &AppState) 
     }
 }
 
+/// Start a stopped Firecracker microVM from its persisted spec.
+async fn start_micro_vm(
+    device_name: &str,
+    lab_id: &str,
+    node_name: &str,
+    state: &AppState,
+) -> StartOutcome {
+    let runtime_state = match micro_vm::inspect_state(&state.firecracker, device_name).await {
+        Ok(found) => found,
+        Err(error) => {
+            return StartOutcome::Failed(
+                Unexpected::log(&error, "Failed to inspect a microVM").to_string(),
+            );
+        }
+    };
+    match runtime_state {
+        Some(MicroVmState::Running) => return StartOutcome::AlreadyRunning,
+        Some(MicroVmState::Stopped | MicroVmState::Crashed) | None => {}
+    }
+
+    let lab_dir = format!("{SHERPA_LABS_PATH}/{lab_id}");
+    let spec = match micro_vm::load_spec(Path::new(&lab_dir), node_name) {
+        Ok(spec) => spec,
+        Err(error) => {
+            return StartOutcome::Failed(format!(
+                "The node has no persisted microVM spec; redeploy it ({})",
+                Unexpected::log(&error, "Failed to load microVM spec")
+            ));
+        }
+    };
+    match state.firecracker.start_vm(spec).await {
+        Ok(_) => StartOutcome::ColdBooted,
+        Err(error) => StartOutcome::Failed(format!(
+            "Failed to start microVM: {}",
+            Unexpected::log(&error, "Failed to start microVM")
+        )),
+    }
+}
+
 /// Start a stopped container, or unpause a paused one. A cold-booted container has a new
 /// management veth, which some models need checksum offload off on.
 async fn start_container_node(
@@ -987,7 +1051,7 @@ async fn follow_started(lab: &ResumedLab<'_>, started: &HashSet<RecordId>) {
             return;
         }
     };
-    let runtimes = query_runtimes(&lab.state.docker, &lab.state.qemu).await;
+    let runtimes = query_runtimes(&lab.state.docker, &lab.state.qemu, &lab.state.firecracker).await;
     follow_started_links(
         &KernelHost::new(&lab.state.docker, &lab.state.qemu),
         &lab_links,

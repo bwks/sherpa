@@ -527,7 +527,13 @@ write_sherpa_file() {
 # The folders only root may change, base folder first: the base folder, the folder of the
 # binaries systemd runs, and the folder above the storage pool. Each is root's, 0755.
 root_folders() {
-    printf '%s\n' "${SHERPA_BASE_DIR}" "${SHERPA_BASE_DIR}/bin" "${SHERPA_BASE_DIR}/libvirt"
+    printf '%s\n' \
+        "${SHERPA_BASE_DIR}" \
+        "${SHERPA_BASE_DIR}/bin" \
+        "${SHERPA_BASE_DIR}/libvirt" \
+        "${SHERPA_BASE_DIR}/firecracker" \
+        "${SHERPA_BASE_DIR}/firecracker/state" \
+        "${SHERPA_BASE_DIR}/jailer"
 }
 
 # The folders sherpad writes, owned by sherpa, one per line: path, mode, group, and whether a
@@ -541,6 +547,7 @@ ${SHERPA_BASE_DIR}/logs 750 sherpa set
 ${SHERPA_BASE_DIR}/db 750 sherpa set
 ${SHERPA_BASE_DIR}/labs 2750 sherpa set
 ${SHERPA_BASE_DIR}/libvirt/images 2750 kvm set
+${SHERPA_BASE_DIR}/firecracker/disks 750 sherpa set
 ${SHERPA_BASE_DIR}/.secret 700 sherpa keep
 ${SHERPA_BASE_DIR}/.certs 700 sherpa keep
 ${SHERPA_BASE_DIR}/images 775 sherpa keep
@@ -844,8 +851,8 @@ install_binaries() {
     trap 'rm -rf "${tmp_dir}"' RETURN
 
     # Download and install each binary
-    # sherpad is required; sherpa is optional
-    local binaries="sherpad sherpa"
+    # sherpad is required; sherpa and sherpa-fcmd are optional
+    local binaries="sherpad sherpa sherpa-fcmd"
     local required_binaries="sherpad"
 
     for binary in $binaries; do
@@ -914,6 +921,11 @@ install_binaries() {
     if [ -x "${SHERPA_BASE_DIR}/bin/sherpa" ]; then
         ln -sf "${SHERPA_BASE_DIR}/bin/sherpa" /usr/local/bin/sherpa
         print_success "Symlink created: /usr/local/bin/sherpa"
+    fi
+
+    if [ -x "${SHERPA_BASE_DIR}/bin/sherpa-fcmd" ]; then
+        ln -sf "${SHERPA_BASE_DIR}/bin/sherpa-fcmd" /usr/local/bin/sherpa-fcmd
+        print_success "Symlink created: /usr/local/bin/sherpa-fcmd"
     fi
 
     # Verify installations
@@ -1071,6 +1083,39 @@ UNIT
     chmod 644 /etc/systemd/system/sherpad.service
     print_success "Service file installed to /etc/systemd/system/sherpad.service"
 
+    # Install Firecracker microVM host daemon unit
+    print_info "Installing sherpa-fcmd systemd service file..."
+    cat > /etc/systemd/system/sherpa-fcmd.service << 'UNIT'
+[Unit]
+Description=Sherpa Firecracker MicroVM Daemon
+Documentation=https://github.com/bwks/sherpa
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/opt/sherpa/bin/sherpa-fcmd
+
+[Service]
+Type=simple
+User=root
+Group=root
+RuntimeDirectory=sherpa-fcmd
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+ExecStart=/opt/sherpa/bin/sherpa-fcmd \
+    --socket /run/sherpa-fcmd/fcmd.sock \
+    --socket-group sherpa \
+    --chroot-base /opt/sherpa/jailer \
+    --state-dir /opt/sherpa/firecracker/state
+Restart=on-failure
+RestartSec=5
+LimitNOFILE=65536
+TasksMax=4096
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+    chmod 644 /etc/systemd/system/sherpa-fcmd.service
+    print_success "Service file installed to /etc/systemd/system/sherpa-fcmd.service"
+
     # Install environment file example
     print_info "Installing environment file example..."
     # People copy the example into place, so it gets the env file's mode.
@@ -1152,6 +1197,9 @@ LOGROTATE
     # must be created first via 'sherpad init')
     print_info "Enabling sherpad service..."
     systemctl enable sherpad.service
+    if [ -x "${SHERPA_BASE_DIR}/bin/sherpa-fcmd" ]; then
+        systemctl enable sherpa-fcmd.service
+    fi
     print_success "Service enabled (will start on boot after initialization)"
 
     print_success "Systemd service installation complete"

@@ -454,7 +454,15 @@ pub struct AdminImageEditTemplate {
     pub repo: Option<String>,
     pub vm: Option<VmEditChoices>,
     pub device: Option<DeviceEditChoices>,
+    pub micro_vm: Option<MicroVmEditFields>,
+    pub interface_mtu: Option<u16>,
     pub ztp_choices: Vec<FormChoice>,
+}
+
+/// The edit form's fields only a Firecracker microVM image has.
+pub struct MicroVmEditFields {
+    pub kernel: String,
+    pub boot_args: String,
 }
 
 /// The edit form's fields only a virtual machine image has.
@@ -470,11 +478,10 @@ pub struct VmEditChoices {
 /// The edit form's CPU, machine and interface device fields, which virtual machine and
 /// unikernel images have.
 pub struct DeviceEditChoices {
-    pub cpu_architecture_choices: Vec<FormChoice>,
-    pub cpu_model_choices: Vec<FormChoice>,
-    pub machine_type_choices: Vec<FormChoice>,
-    pub interface_type_choices: Vec<FormChoice>,
-    pub interface_mtu: u16,
+    pub cpu_architecture: Vec<FormChoice>,
+    pub cpu_model: Vec<FormChoice>,
+    pub machine_type: Vec<FormChoice>,
+    pub interface_type: Vec<FormChoice>,
 }
 
 /// Admin image versions list page template
@@ -546,6 +553,7 @@ pub struct CreateSummarySuccessFragment {
     pub containers: usize,
     pub vms: usize,
     pub unikernels: usize,
+    pub micro_vms: usize,
     pub networks: usize,
     pub bridges: usize,
     pub interfaces: usize,
@@ -1039,7 +1047,7 @@ mod tests {
         );
         assert!(
             html.contains(
-                r#"<option value="generic" data-kinds="virtual_machine,container,unikernel" data-default-kind="">"#
+                r#"<option value="generic" data-kinds="virtual_machine,container,unikernel,micro_vm" data-default-kind="">"#
             ),
             "{html}"
         );
@@ -1054,6 +1062,7 @@ mod tests {
             ("virtual_machine", "Virtual Machine"),
             ("container", "Container"),
             ("unikernel", "Unikernel"),
+            ("micro_vm", "MicroVM"),
         ] {
             assert!(
                 html.contains(&format!(r#"<option value="{value}">{label}</option>"#)),
@@ -1081,7 +1090,7 @@ mod tests {
         );
         assert!(
             html.contains(
-                r#"<li data-value="generic" data-kinds="virtual_machine,container,unikernel" data-default-kind="""#
+                r#"<li data-value="generic" data-kinds="virtual_machine,container,unikernel,micro_vm" data-default-kind="""#
             ),
             "{html}"
         );

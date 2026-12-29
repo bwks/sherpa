@@ -16,8 +16,11 @@ use anyhow::{Context, Result};
 #[cfg(unix)]
 use tracing::instrument;
 
-use crate::data::{KindSettings, UnikernelBootMode};
-use crate::konst::{UNIKERNEL_DISK_FILENAME, UNIKERNEL_KERNEL_FILENAME, VM_DISK_FILENAME};
+use crate::data::{KindSettings, NodeModel, UnikernelBootMode};
+use crate::konst::{
+    MICRO_VM_DISK_FILENAME, MICRO_VM_KERNEL_FILENAME, UNIKERNEL_DISK_FILENAME,
+    UNIKERNEL_KERNEL_FILENAME, VM_DISK_FILENAME,
+};
 
 /// Convert a `Path` to an owned `String`, using lossy UTF-8 conversion.
 #[must_use]
@@ -288,19 +291,26 @@ pub fn create_config_archive(src_path: &str, dst_path: &str, mode: u32) -> Resul
     Ok(())
 }
 
-/// The file a disk-based image keeps in its version folder, by its kind's settings; `None` for
-/// a container image, which Docker keeps.
+/// The file a disk-based image keeps in its version folder, by its model and kind's settings;
+/// `None` for a container image, which Docker keeps.
 ///
 /// - VMs: `virtioa.qcow2`
 /// - Unikernel `DirectKernel`: `kernel.elf`
 /// - Unikernel `DiskBoot`: `disk.qcow2`
+/// - `micro_vm` `firecracker_kernel`: `vmlinux`
+/// - `micro_vm` (other models): `rootfs.ext4`
 #[must_use]
-pub fn image_filename(settings: &KindSettings) -> Option<&'static str> {
+pub fn image_filename(model: NodeModel, settings: &KindSettings) -> Option<&'static str> {
     match settings {
         KindSettings::VirtualMachine(_) => Some(VM_DISK_FILENAME),
         KindSettings::Unikernel(unikernel) => Some(match unikernel.boot_mode {
             UnikernelBootMode::DirectKernel => UNIKERNEL_KERNEL_FILENAME,
             UnikernelBootMode::DiskBoot => UNIKERNEL_DISK_FILENAME,
+        }),
+        KindSettings::MicroVm(_) => Some(if model == NodeModel::FirecrackerKernel {
+            MICRO_VM_KERNEL_FILENAME
+        } else {
+            MICRO_VM_DISK_FILENAME
         }),
         KindSettings::Container(_) => None,
     }

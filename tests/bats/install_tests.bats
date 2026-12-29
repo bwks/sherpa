@@ -287,11 +287,11 @@ _server_file_modes_case_013() {
     echo "${output}"
     [ "$status" -eq 0 ]
     local dir
-    for dir in "${base}" "${base}/bin" "${base}/libvirt"; do
+    for dir in "${base}" "${base}/bin" "${base}/libvirt" "${base}/firecracker" "${base}/firecracker/state" "${base}/jailer"; do
         grep -qx -- "-d -o root -g root -m 755 ${dir}" "${WORK_DIR}/install.args"
         [ "$(stat -c '%a' "${dir}")" = "755" ]
     done
-    for dir in config env logs db; do
+    for dir in config env logs db firecracker/disks; do
         grep -qx -- "-d -o sherpa -g sherpa -m 750 ${base}/${dir}" "${WORK_DIR}/install.args"
         [ "$(stat -c '%a' "${base}/${dir}")" = "750" ]
     done

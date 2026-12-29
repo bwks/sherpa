@@ -306,6 +306,13 @@ pub struct VmZtpResult {
     pub firmware: VmFirmware,
 }
 
+/// Generated ZTP artifacts for a Firecracker microVM node.
+pub struct MicroVmZtpResult {
+    pub ztp_record: data::ZtpRecord,
+    pub mac_address: String,
+    pub staged_seed_iso: Option<PathBuf>,
+}
+
 /// What a VM's model gives its guest through the firmware, beyond its disks.
 #[derive(Debug, Default)]
 pub struct VmFirmware {
@@ -1598,6 +1605,95 @@ pub(crate) fn generate_vm_ztp(
         disks,
         mac_address,
         firmware,
+    })
+}
+
+/// Generate a Firecracker microVM's ZTP configuration (cloud-init or `NoCloud` seed ISO) and DHCP
+/// host entry.
+///
+/// # Errors
+///
+/// Fails when the owner's account cannot be provisioned, the ZTP method is unsupported, or the
+/// seed ISO cannot be written.
+#[instrument(level = "debug", skip_all, fields(node_name = %node.name))]
+pub(crate) fn generate_micro_vm_ztp(
+    node: &mut topology::NodeExpanded,
+    node_image: &data::NodeConfig,
+    lab: &LabZtp<'_>,
+    node_ipv4_address: Ipv4Addr,
+    mgmt_mac: Option<&str>,
+    cert_paths: Option<&NodeCertPaths>,
+) -> Result<MicroVmZtpResult> {
+    let LabZtp {
+        lab_id,
+        lab_dir,
+        images_dir,
+        dns,
+        mgmt_net,
+        progress,
+        owner_account,
+    } = *lab;
+    let tftp_dir = format!("{lab_dir}/{ZTP_DIR}/{TFTP_DIR}");
+    let node_account = guest_account::node_owner(owner_account, node, node_image)?;
+    let guest_account = node_account.as_ref();
+    let node_name_with_lab = format!("{}-{}", node.name, lab_id);
+    let mac_address = mgmt_mac.map_or_else(|| util::random_mac(KVM_OUI), ToString::to_string);
+    let boot_dir = vm_boot_dir(lab_dir, &node.name);
+    let ztp = NodeZtp {
+        lab_dir,
+        boot_dir: &boot_dir,
+        tftp_dir: &tftp_dir,
+        images_dir,
+        device_password: &owner_account.device_password,
+        dns,
+        mgmt_net,
+        progress,
+        node_ipv4_address,
+        mac_address: &mac_address,
+        node_name_with_lab: &node_name_with_lab,
+        cert_paths,
+        guest_account,
+    };
+    let setting = effective_ztp(node.ztp.method, node_image);
+    let custom_ztp = take_custom_ztp_config(node, progress);
+    let staged_seed_iso = match setting {
+        data::Ztp::Disabled => {
+            let _ = progress.send_status(
+                format!("ZTP is off for microVM: {}", node.name),
+                StatusKind::Info,
+            );
+            None
+        }
+        data::Ztp::CloudInit => {
+            generate_cloud_init_ztp(node, node_image, &ztp)?;
+            Some(PathBuf::from(format!("{boot_dir}/{ZTP_ISO}")))
+        }
+        data::Ztp::NoCloud => {
+            generate_nocloud_ztp(node, &ztp, custom_ztp.as_deref())?;
+            Some(PathBuf::from(format!("{boot_dir}/{ZTP_ISO}")))
+        }
+        other => {
+            bail!(
+                "ZTP method '{other}' is not supported for Firecracker microVM node '{}'",
+                node.name
+            );
+        }
+    };
+
+    let ztp_record = data::ZtpRecord {
+        node_name: node.name.clone(),
+        config_file: format!("{}.conf", node.name),
+        ipv4_address: node_ipv4_address,
+        ipv6_address: node.ipv6_address,
+        mac_address: mac_address.clone(),
+        ztp: setting,
+        ssh_port: node.model_kind.has_ssh().then_some(SSH_PORT),
+    };
+
+    Ok(MicroVmZtpResult {
+        ztp_record,
+        mac_address,
+        staged_seed_iso,
     })
 }
 

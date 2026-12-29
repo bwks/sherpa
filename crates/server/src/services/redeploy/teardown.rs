@@ -8,6 +8,7 @@ use tracing::instrument;
 
 use super::context::Redeploy;
 use crate::services::error::ServiceError;
+use crate::services::micro_vm;
 use crate::services::node_ops;
 
 use shared::data;
@@ -40,6 +41,16 @@ pub(super) async fn destroy_node(redeploy: &Redeploy<'_>) -> Result<()> {
         (data::NodeKind::Container, false) => {
             node_ops::destroy_container_node(&redeploy.state.docker, node_name, lab_id).await?;
         }
+        (data::NodeKind::MicroVm, _) => {
+            micro_vm::destroy_single(
+                &redeploy.state.firecracker,
+                Path::new(&redeploy.state.config.firecracker.disks_dir),
+                Path::new(&redeploy.lab_dir),
+                node_name,
+                lab_id,
+            )
+            .await?;
+        }
         (data::NodeKind::Unikernel, _) => {
             return Err(ServiceError::Invalid(
                 "Redeploy not supported for unikernel nodes".to_owned(),
@@ -71,7 +82,10 @@ pub(super) async fn destroy_node(redeploy: &Redeploy<'_>) -> Result<()> {
 ///
 /// Fails when a folder is there but cannot be removed.
 fn remove_node_folders(lab_dir: &Path, node_name: &str, kind: data::NodeKind) -> Result<()> {
-    if matches!(kind, data::NodeKind::VirtualMachine) {
+    if matches!(
+        kind,
+        data::NodeKind::VirtualMachine | data::NodeKind::MicroVm
+    ) {
         let lab_dir = lab_dir.to_str().context("Lab folder path is not UTF-8")?;
         node_ops::remove_vm_boot_dir(Path::new(&node_ops::vm_boot_dir(lab_dir, node_name)))?;
     }

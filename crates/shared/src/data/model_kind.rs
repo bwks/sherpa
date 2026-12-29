@@ -115,7 +115,9 @@ impl ModelKind {
             // Arista
             NodeModel::AristaEos => match self.kind {
                 NodeKind::Container => NodeConfig::arista_eos_container(),
-                NodeKind::VirtualMachine | NodeKind::Unikernel => NodeConfig::arista_eos_vm(),
+                NodeKind::VirtualMachine | NodeKind::Unikernel | NodeKind::MicroVm => {
+                    NodeConfig::arista_eos_vm()
+                }
             },
 
             // Aruba
@@ -140,7 +142,9 @@ impl ModelKind {
             NodeModel::JuniperSwitch => NodeConfig::juniper_switch(),
             NodeModel::JuniperEvolved => match self.kind {
                 NodeKind::Container => NodeConfig::juniper_evolved_container(),
-                NodeKind::VirtualMachine | NodeKind::Unikernel => NodeConfig::juniper_evolved_vm(),
+                NodeKind::VirtualMachine | NodeKind::Unikernel | NodeKind::MicroVm => {
+                    NodeConfig::juniper_evolved_vm()
+                }
             },
             NodeModel::JuniperSrxv3 => NodeConfig::juniper_srxv3(),
 
@@ -167,13 +171,20 @@ impl ModelKind {
             NodeModel::RedhatLinux => NodeConfig::redhat_linux(),
             NodeModel::OpensuseLinux => NodeConfig::opensuse_linux(),
             NodeModel::SuseLinux => NodeConfig::suse_linux(),
-            NodeModel::UbuntuLinux => NodeConfig::ubuntu_linux(),
+            NodeModel::UbuntuLinux => match self.kind {
+                NodeKind::MicroVm => NodeConfig::ubuntu_linux_micro_vm(),
+                NodeKind::VirtualMachine | NodeKind::Container | NodeKind::Unikernel => {
+                    NodeConfig::ubuntu_linux()
+                }
+            },
             NodeModel::OmarchyLinux => NodeConfig::omarchy_linux(),
             NodeModel::NixosLinux => NodeConfig::nixos_linux(),
             NodeModel::KaliLinux => NodeConfig::kali_linux(),
             NodeModel::SonicLinux => match self.kind {
                 NodeKind::Container => NodeConfig::sonic_linux_container(),
-                NodeKind::VirtualMachine | NodeKind::Unikernel => NodeConfig::sonic_linux_vm(),
+                NodeKind::VirtualMachine | NodeKind::Unikernel | NodeKind::MicroVm => {
+                    NodeConfig::sonic_linux_vm()
+                }
             },
             NodeModel::FlatcarLinux => NodeConfig::flatcar_linux(),
             NodeModel::FlatcarSandbox => NodeConfig::flatcar_sandbox(),
@@ -218,11 +229,15 @@ impl ModelKind {
                 NodeKind::VirtualMachine => NodeConfig::generic_vm(),
                 NodeKind::Container => NodeConfig::generic_container(),
                 NodeKind::Unikernel => NodeConfig::generic_unikernel(),
+                NodeKind::MicroVm => NodeConfig::generic_micro_vm(),
             },
 
             // Unikernels
             NodeModel::UnikraftUnikernel => NodeConfig::unikraft_unikernel(),
             NodeModel::NanosUnikernel => NodeConfig::nanos_unikernel(),
+
+            // Firecracker
+            NodeModel::FirecrackerKernel => NodeConfig::firecracker_kernel(),
         }
     }
 
@@ -259,14 +274,16 @@ impl ModelKind {
             NodeModel::ArubaAoscx => &[Ztp::Tftp],
             NodeModel::AristaEos => match self.kind {
                 NodeKind::Container => &[Ztp::Volume],
-                NodeKind::VirtualMachine | NodeKind::Unikernel => &[Ztp::Tftp],
+                NodeKind::VirtualMachine | NodeKind::Unikernel | NodeKind::MicroVm => &[Ztp::Tftp],
             },
             NodeModel::JuniperEvolved => match self.kind {
                 NodeKind::Container => &[Ztp::Volume],
-                NodeKind::VirtualMachine | NodeKind::Unikernel => &[Ztp::Tftp, Ztp::Usb],
+                NodeKind::VirtualMachine | NodeKind::Unikernel | NodeKind::MicroVm => {
+                    &[Ztp::Tftp, Ztp::Usb]
+                }
             },
             NodeModel::Generic => match self.kind {
-                NodeKind::VirtualMachine => &[Ztp::CloudInit],
+                NodeKind::VirtualMachine | NodeKind::MicroVm => &[Ztp::CloudInit],
                 NodeKind::Container | NodeKind::Unikernel => &[],
             },
             NodeModel::CiscoCsr1000
@@ -287,7 +304,7 @@ impl ModelKind {
             NodeModel::CumulusLinux => &[Ztp::Usb],
             NodeModel::SonicLinux => match self.kind {
                 NodeKind::Container => &[Ztp::Volume],
-                NodeKind::VirtualMachine | NodeKind::Unikernel => &[Ztp::Http],
+                NodeKind::VirtualMachine | NodeKind::Unikernel | NodeKind::MicroVm => &[Ztp::Http],
             },
             NodeModel::FlatcarLinux => &[Ztp::Ignition],
             NodeModel::TalosLinux => &[Ztp::NoCloud],
@@ -296,6 +313,7 @@ impl ModelKind {
             | NodeModel::CiscoIoll2
             | NodeModel::FrrLinux => &[Ztp::Volume],
             NodeModel::FlatcarSandbox
+            | NodeModel::FirecrackerKernel
             | NodeModel::GitlabCe
             | NodeModel::ForgejoForge
             | NodeModel::SurrealDb
@@ -367,6 +385,7 @@ impl ModelKind {
                 NodeModel::TalosLinux => TALOS_API_PORT,
                 _ => SSH_PORT,
             }),
+            NodeKind::MicroVm => (self.model != NodeModel::FirecrackerKernel).then_some(SSH_PORT),
             NodeKind::Container if self.runs_in_sandbox() => Some(SSH_PORT),
             NodeKind::Container | NodeKind::Unikernel => None,
         }

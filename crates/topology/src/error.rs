@@ -124,6 +124,11 @@ pub enum TopologyError {
     SandboxBaseModel { node: String },
 
     #[error(
+        r#"Manifest - node: '{node}' has model 'firecracker_kernel', the guest kernel microVMs boot, which is no node model; use 'ubuntu_linux' or 'generic' with kind = "micro_vm""#
+    )]
+    KernelBaseModel { node: String },
+
+    #[error(
         "Manifest - node: '{node}' sets no `kind`, which '{model}' needs; set it to one of: {}",
         joined(kinds)
     )]

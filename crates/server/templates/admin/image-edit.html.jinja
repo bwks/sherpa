@@ -74,6 +74,19 @@
                     <p class="mt-1 text-xs text-muted">The Docker repo the image runs from; its tag is the version</p>
                 </div>
                 {% endif %}
+
+                {% if let Some(micro_vm) = micro_vm %}
+                <div>
+                    <label for="kernel" class="block text-sm font-medium text-body mb-2">Kernel Version</label>
+                    <input type="text" id="kernel" name="kernel" value="{{ micro_vm.kernel }}" class="w-full px-3 py-2 border border-border-strong rounded-md focus:ring-accent focus:border-accent bg-card text-heading">
+                    <p class="mt-1 text-xs text-muted">Leave blank to use the default firecracker_kernel image</p>
+                </div>
+                <div class="md:col-span-2">
+                    <label for="boot_args" class="block text-sm font-medium text-body mb-2">Kernel Boot Args</label>
+                    <input type="text" id="boot_args" name="boot_args" value="{{ micro_vm.boot_args }}" class="w-full px-3 py-2 border border-border-strong rounded-md focus:ring-accent focus:border-accent bg-card text-heading font-mono">
+                    <p class="mt-1 text-xs text-muted">Leave blank to use Sherpa's default Firecracker boot arguments</p>
+                </div>
+                {% endif %}
             </div>
         </div>
 
@@ -100,7 +113,7 @@
                 <div>
                     <label for="cpu_architecture" class="block text-sm font-medium text-body mb-2">CPU Architecture *</label>
                     <select id="cpu_architecture" name="cpu_architecture" required class="w-full px-3 py-2 border border-border-strong rounded-md focus:ring-accent focus:border-accent bg-card text-heading">
-                        {% for choice in device.cpu_architecture_choices %}
+                        {% for choice in device.cpu_architecture %}
                         <option value="{{ choice.value }}" {% if choice.selected %}selected{% endif %}>{{ choice.label }}</option>
                         {% endfor %}
                     </select>
@@ -108,7 +121,7 @@
                 <div>
                     <label for="cpu_model" class="block text-sm font-medium text-body mb-2">CPU Model *</label>
                     <select id="cpu_model" name="cpu_model" required class="w-full px-3 py-2 border border-border-strong rounded-md focus:ring-accent focus:border-accent bg-card text-heading">
-                        {% for choice in device.cpu_model_choices %}
+                        {% for choice in device.cpu_model %}
                         <option value="{{ choice.value }}" {% if choice.selected %}selected{% endif %}>{{ choice.label }}</option>
                         {% endfor %}
                     </select>
@@ -116,7 +129,7 @@
                 <div>
                     <label for="machine_type" class="block text-sm font-medium text-body mb-2">Machine Type *</label>
                     <select id="machine_type" name="machine_type" required class="w-full px-3 py-2 border border-border-strong rounded-md focus:ring-accent focus:border-accent bg-card text-heading">
-                        {% for choice in device.machine_type_choices %}
+                        {% for choice in device.machine_type %}
                         <option value="{{ choice.value }}" {% if choice.selected %}selected{% endif %}>{{ choice.label }}</option>
                         {% endfor %}
                     </select>
@@ -216,16 +229,18 @@
                 <div>
                     <label for="interface_type" class="block text-sm font-medium text-body mb-2">Interface Type *</label>
                     <select id="interface_type" name="interface_type" required class="w-full px-3 py-2 border border-border-strong rounded-md focus:ring-accent focus:border-accent bg-card text-heading">
-                        {% for choice in device.interface_type_choices %}
+                        {% for choice in device.interface_type %}
                         <option value="{{ choice.value }}" {% if choice.selected %}selected{% endif %}>{{ choice.label }}</option>
                         {% endfor %}
                     </select>
                 </div>
+                {% endif %}
 
+                {% if let Some(interface_mtu) = interface_mtu %}
                 <!-- Interface MTU -->
                 <div>
                     <label for="interface_mtu" class="block text-sm font-medium text-body mb-2">Interface MTU *</label>
-                    <input type="number" id="interface_mtu" name="interface_mtu" value="{{ device.interface_mtu }}" min="576" max="9600" required class="w-full px-3 py-2 border border-border-strong rounded-md focus:ring-accent focus:border-accent bg-card text-heading">
+                    <input type="number" id="interface_mtu" name="interface_mtu" value="{{ interface_mtu }}" min="576" max="9600" required class="w-full px-3 py-2 border border-border-strong rounded-md focus:ring-accent focus:border-accent bg-card text-heading">
                     <p class="mt-1 text-xs text-muted">Range: 576-9600</p>
                 </div>
                 {% endif %}

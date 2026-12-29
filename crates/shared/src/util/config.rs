@@ -7,8 +7,8 @@ use tracing::instrument;
 
 use super::file_system::create_file;
 use crate::data::{
-    ClientConfig, Config, ContainerImage, HostMemorySettings, OtelConfig, ScannerConfig,
-    ServerConnection, TailscaleGatewaySettings, TlsConfig, VmProviders,
+    ClientConfig, Config, ContainerImage, FirecrackerSettings, HostMemorySettings, OtelConfig,
+    ScannerConfig, ServerConnection, TailscaleGatewaySettings, TlsConfig, VmProviders,
 };
 use crate::konst::{
     QEMU_BIN, SHERPA_BINS_PATH, SHERPA_CONFIG_FILE, SHERPA_CONTAINERS_PATH, SHERPA_IMAGES_PATH,
@@ -101,6 +101,7 @@ pub fn default_config() -> Config {
         scanner: ScannerConfig::default(),
         tailscale: TailscaleGatewaySettings::default(),
         host_memory: HostMemorySettings::default(),
+        firecracker: FirecrackerSettings::default(),
     }
 }
 

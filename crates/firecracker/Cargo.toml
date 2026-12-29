@@ -1,0 +1,38 @@
+[package]
+name = "firecracker"
+version.workspace = true
+edition = "2024"
+
+[[bin]]
+name = "sherpa-fcmd"
+path = "src/bin/sherpa-fcmd.rs"
+
+[dependencies]
+anyhow = { workspace = true }
+clap = { workspace = true }
+network = { path = "../network" }
+nix = { workspace = true, features = ["fs", "process", "signal", "term", "user"] }
+serde = { workspace = true }
+serde_derive = { workspace = true }
+serde_json = { workspace = true }
+shared = { path = "../shared" }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = [
+    "fs",
+    "io-util",
+    "macros",
+    "net",
+    "process",
+    "rt-multi-thread",
+    "signal",
+    "sync",
+    "time",
+] }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true, features = ["env-filter", "time"] }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

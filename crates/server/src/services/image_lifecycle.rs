@@ -11,7 +11,7 @@ use tracing::instrument;
 
 use libvirt::{BackedVolume, Qemu};
 use shared::data::{DiskImageCloneMethod, ModelKind, NodeConfig, NodeKind, NodeModel};
-use shared::konst::VM_DISK_FILENAME;
+use shared::konst::{MICRO_VM_DISK_FILENAME, VM_DISK_FILENAME};
 
 use crate::services::error::ServiceError;
 use crate::services::image_store::{ImageKind, ImagePaths, remove_empty_folder};
@@ -158,6 +158,35 @@ pub(crate) fn validate_disk_method(
     images_dir: &str,
     size_gb: Option<u16>,
 ) -> Result<()> {
+    if image.kind() == NodeKind::MicroVm {
+        if method == Some(DiskImageCloneMethod::Overlay) {
+            return Err(ServiceError::Invalid(format!(
+                "Disk provisioning validation failed for node {node_name}: Overlay provisioning is supported only for VM boot disks"
+            ))
+            .into());
+        }
+        if let Some(gb) = size_gb {
+            let path = ImagePaths::at(images_dir)
+                .version_dir(image.model, ImageKind::MicroVm, &image.version)
+                .join(MICRO_VM_DISK_FILENAME);
+            let current_bytes = fs::metadata(&path)
+                .with_context(|| {
+                    format!(
+                        "Disk provisioning validation failed for node {node_name}: cannot read {}",
+                        path.display()
+                    )
+                })?
+                .len();
+            let target_bytes = u64::from(gb) * 1024 * 1024 * 1024;
+            if target_bytes < current_bytes {
+                return Err(ServiceError::Invalid(format!(
+                    "Disk provisioning validation failed for node {node_name}: requested boot_disk.size ({gb} GiB) is smaller than base rootfs ({current_bytes} bytes)"
+                ))
+                .into());
+            }
+        }
+        return Ok(());
+    }
     if image.kind() != NodeKind::VirtualMachine {
         if method == Some(DiskImageCloneMethod::Overlay) {
             return Err(ServiceError::Invalid(format!(

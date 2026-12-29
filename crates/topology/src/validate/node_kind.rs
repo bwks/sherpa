@@ -2,8 +2,8 @@ use anyhow::{Result, bail};
 
 use crate::{Node, NodeExpanded, TopologyError};
 use shared::data::kind_settings::{
-    self, ALL, CONTAINER, CONTAINER_GROUP, KindSetting, UNIKERNEL, UNIKERNEL_GROUP, VM,
-    VM_AND_CONTAINER, VM_AND_UNIKERNEL, VM_GROUP,
+    self, ALL, CONTAINER, CONTAINER_GROUP, KindSetting, MICRO_VM, MICRO_VM_GROUP, UNIKERNEL,
+    UNIKERNEL_GROUP, VM, VM_CONTAINER_AND_MICRO_VM, VM_GROUP, VM_UNIKERNEL_AND_MICRO_VM,
 };
 use shared::data::{NodeConfig, NodeModel, Ztp};
 use shared::validators::effective_ztp;
@@ -28,6 +28,11 @@ const SYSTEMD_UNITS_ZTP: &[Ztp] = &[Ztp::Ignition];
 pub fn check_node_model_kind(node: &Node) -> Result<()> {
     if node.model == NodeModel::FlatcarSandbox {
         bail!(TopologyError::SandboxBaseModel {
+            node: node.name.clone(),
+        });
+    }
+    if node.model == NodeModel::FirecrackerKernel {
+        bail!(TopologyError::KernelBaseModel {
             node: node.name.clone(),
         });
     }
@@ -63,7 +68,7 @@ pub fn check_node_kind_settings(node: &NodeExpanded) -> Result<()> {
     let cpu = &node.cpu;
     let disk = &node.boot_disk;
     // Each key the node sets, and the kinds of node that take it.
-    let settings: [KindSetting; 23] = [
+    let settings: [KindSetting; 24] = [
         ("memory", node.memory.is_some(), ALL),
         ("cpu.count", cpu.count.is_some(), ALL),
         ("cpu.mode", cpu.mode.is_some(), VM),
@@ -72,7 +77,11 @@ pub fn check_node_kind_settings(node: &NodeExpanded) -> Result<()> {
         ("cpu.emulator_pinning", cpu.emulator_pinning.is_some(), VM),
         ("numa.node", node.numa.node.is_some(), VM),
         ("numa.memory_mode", node.numa.memory_mode.is_some(), VM),
-        ("boot_disk.size", disk.size.is_some(), VM_AND_UNIKERNEL),
+        (
+            "boot_disk.size",
+            disk.size.is_some(),
+            VM_UNIKERNEL_AND_MICRO_VM,
+        ),
         ("boot_disk.clone_method", disk.clone_method.is_some(), VM),
         ("boot_disk.cache", disk.cache.is_some(), VM),
         ("boot_disk.io", disk.io.is_some(), VM),
@@ -87,17 +96,26 @@ pub fn check_node_kind_settings(node: &NodeExpanded) -> Result<()> {
             ALL,
         ),
         ("interfaces.queues", node.interfaces.queues.is_some(), VM),
-        ("ztp.method", node.ztp.method.is_some(), VM_AND_CONTAINER),
-        ("ztp.config", node.ztp.config.is_some(), VM_AND_CONTAINER),
+        (
+            "ztp.method",
+            node.ztp.method.is_some(),
+            VM_CONTAINER_AND_MICRO_VM,
+        ),
+        (
+            "ztp.config",
+            node.ztp.config.is_some(),
+            VM_CONTAINER_AND_MICRO_VM,
+        ),
         ("ready_check.port", node.ready_check.port.is_some(), ALL),
         ("ready_check.skip", node.ready_check.skip.is_some(), ALL),
         (VM_GROUP, node.vm.is_some(), VM),
         (CONTAINER_GROUP, node.container.is_some(), CONTAINER),
         (UNIKERNEL_GROUP, node.unikernel.is_some(), UNIKERNEL),
+        (MICRO_VM_GROUP, node.micro_vm.is_some(), MICRO_VM),
         (
             "environment_variables",
             node.environment_variables.is_some(),
-            VM_AND_CONTAINER,
+            VM_CONTAINER_AND_MICRO_VM,
         ),
     ];
     if let Some((key, _, kinds)) = kind_settings::first_not_taken(kind, &settings) {
@@ -382,6 +400,7 @@ model = "generic""#,
                     NodeKind::VirtualMachine,
                     NodeKind::Container,
                     NodeKind::Unikernel,
+                    NodeKind::MicroVm,
                 ],
             })
         );

@@ -374,6 +374,54 @@ mod tests {
             )
     }
 
+    /// Insert a VM `image` into a database from migration 34 until migration 45, before
+    /// `node_image` gained the `kernel` and `boot_args` columns.
+    async fn insert_vm_before_micro_vm(db: &Database, image: &NodeConfig) -> NodeConfig {
+        let key = new_key();
+        let vm = image.vm().unwrap();
+        let writer = db.writer().await.unwrap();
+        writer
+            .conn
+            .execute(
+                r#"INSERT INTO node_image (id, model, version, kind, cpu_count, memory,
+                     data_interface_count, management_interface, reserved_interface_count,
+                     "default", os_variant, cpu_architecture, cpu_model, vmx_enabled,
+                     machine_type, bios, hdd_bus, cdrom, cdrom_bus, interface_type,
+                     interface_mtu, ztp, repo, boot_mode)
+                   VALUES (?1, ?2, ?3, 'virtual_machine', ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12,
+                     ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, NULL, NULL)"#,
+                [
+                    Value::from(key.as_str()),
+                    text(&image.model, "model"),
+                    Value::from(image.version.as_str()),
+                    Value::from(image.cpu.count),
+                    Value::from(image.memory),
+                    Value::from(image.interfaces.data_count),
+                    text(&image.interfaces.management, "management_interface"),
+                    Value::from(image.interfaces.reserved_count),
+                    Value::from(image.default),
+                    text(&vm.os_variant, "os_variant"),
+                    text(&vm.cpu.architecture, "cpu_architecture"),
+                    text(&vm.cpu.model, "cpu_model"),
+                    Value::from(vm.cpu.vmx),
+                    text(&vm.machine.kind, "machine_type"),
+                    text(&vm.machine.bios, "bios"),
+                    text(&vm.boot_disk.bus, "hdd_bus"),
+                    Value::from(vm.cdrom.image.as_deref()),
+                    text(&vm.cdrom.bus, "cdrom_bus"),
+                    text(&vm.interfaces.kind, "interface_type"),
+                    Value::from(vm.interfaces.mtu),
+                    text(&vm.ztp.method, "ztp"),
+                ],
+            )
+            .await
+            .unwrap();
+        NodeConfig {
+            id: Some(RecordId::new("node_image", key)),
+            ..image.clone()
+        }
+    }
+
     /// Insert `image` into a database at a version before 16, whose `node_image` table has the
     /// `ztp_enable` and `ztp_method` columns, and before version 9 the
     /// `dedicated_management_interface` column too, none of which today's queries write. The
@@ -516,7 +564,10 @@ mod tests {
             .filter(|model| {
                 !matches!(
                     model,
-                    NodeModel::CiscoIol | NodeModel::CiscoIoll2 | NodeModel::NetBsd
+                    NodeModel::CiscoIol
+                        | NodeModel::CiscoIoll2
+                        | NodeModel::NetBsd
+                        | NodeModel::FirecrackerKernel
                 )
             })
             .collect()
@@ -1184,7 +1235,7 @@ mod tests {
             let (enable, method) = match image.kind() {
                 NodeKind::VirtualMachine => (true, image.ztp().to_string()),
                 NodeKind::Container => (true, "none".to_owned()),
-                NodeKind::Unikernel => (false, "none".to_owned()),
+                NodeKind::Unikernel | NodeKind::MicroVm => (false, "none".to_owned()),
             };
             insert_into_older_schema(&db, &image, enable, &method).await;
         }
@@ -1292,7 +1343,7 @@ mod tests {
             ..shipped_vm.clone()
         };
         let mut stored = Vec::new();
-        for model_kind in ModelKind::all() {
+        for model_kind in ModelKind::all().filter(|mk| mk.kind() != NodeKind::MicroVm) {
             let shipped = model_kind.node_config();
             let mut edited = NodeConfig {
                 version: "edited".to_owned(),
@@ -1305,7 +1356,7 @@ mod tests {
                     vm.cdrom = edited_vm.cdrom.clone();
                 }
                 KindSettings::Unikernel(unikernel) => unikernel.machine.kind = MachineType::Q35,
-                KindSettings::Container(_) => {}
+                KindSettings::Container(_) | KindSettings::MicroVm(_) => {}
             }
             for (image, default) in [(shipped, true), (edited, false)] {
                 let image = NodeConfig { default, ..image };
@@ -1536,13 +1587,11 @@ mod tests {
         )
         .await
         .unwrap();
-        let image = upsert_node_image(
+        let image = insert_vm_before_micro_vm(
             &db,
-            ModelKind::default_for(NodeModel::UbuntuLinux).node_config(),
-            DefaultRequest::Keep,
+            &ModelKind::default_for(NodeModel::UbuntuLinux).node_config(),
         )
-        .await
-        .unwrap();
+        .await;
         for (index, port) in [(1u16, 5900u16), (2, 5901)] {
             let node = crate::create_node(
                 &db,
@@ -1942,13 +1991,11 @@ mod tests {
         )
         .await
         .unwrap();
-        let image = upsert_node_image(
+        let image = insert_vm_before_micro_vm(
             &db,
-            ModelKind::default_for(NodeModel::FlatcarLinux).node_config(),
-            DefaultRequest::Keep,
+            &ModelKind::default_for(NodeModel::FlatcarLinux).node_config(),
         )
-        .await
-        .unwrap();
+        .await;
         let node = crate::create_node(
             &db,
             "fc1",

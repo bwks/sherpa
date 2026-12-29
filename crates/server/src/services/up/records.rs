@@ -27,6 +27,7 @@ pub(super) struct NodeRecords {
     pub(super) container_nodes: Vec<topology::NodeExpanded>,
     pub(super) unikernel_nodes: Vec<topology::NodeExpanded>,
     pub(super) vm_nodes: Vec<topology::NodeExpanded>,
+    pub(super) micro_vm_nodes: Vec<topology::NodeExpanded>,
     pub(super) lab_node_data: Vec<data::LabNodeData>,
     pub(super) node_setup_data: Vec<data::NodeSetupData>,
 }
@@ -81,51 +82,16 @@ pub(super) async fn create_node_records(
     let mut container_nodes: Vec<topology::NodeExpanded> = vec![];
     let mut unikernel_nodes: Vec<topology::NodeExpanded> = vec![];
     let mut vm_nodes: Vec<topology::NodeExpanded> = vec![];
+    let mut micro_vm_nodes: Vec<topology::NodeExpanded> = vec![];
 
     let mut lab_node_data = vec![];
     let mut node_setup_data = vec![];
 
     for node in nodes_expanded {
         let node_image = get_node_image(node.model_kind, node.version.as_deref(), node_images)?;
-
-        tracing::info!(
-            lab_id = %lab_id,
-            node_name = %node.name,
-            node_kind = ?node_image.kind(),
-            node_model = ?node_image.model,
-            "Creating node database record"
-        );
-
         let node_interfaces_detailed =
             plan_interfaces(node, &node_image, links_detailed, bridges_detailed)?;
-
-        let lab_node = db::create_node(
-            db,
-            &node.name,
-            node.index,
-            db::get_image_id(&node_image)?,
-            lab_record_id.clone(),
-        )
-        .await?;
-        // Record its vCPUs and memory.
-        let lab_node = node_resources::store_node_resources(
-            db,
-            &lab_node,
-            node_resources::planned_resources(node, &node_image),
-        )
-        .await?;
-        // Record how it shows it is ready, which the scanner, `resume` and `redeploy` read.
-        let lab_node = db::update_node_ready_check(
-            db,
-            db::get_node_id(&lab_node)?,
-            &node_ops::stored_ready_check(
-                node.model_kind,
-                &node.ready_check,
-                effective_ztp(node.ztp.method, &node_image),
-                node.ztp.config.is_some(),
-            ),
-        )
-        .await?;
+        let lab_node = create_single_node_record(db, &lab_record_id, node, &node_image).await?;
 
         lab_node_data.push(data::LabNodeData {
             name: node.name.clone(),
@@ -135,15 +101,10 @@ pub(super) async fn create_node_records(
         });
 
         match node_image.kind() {
-            data::NodeKind::Container => {
-                container_nodes.push(node.clone());
-            }
-            data::NodeKind::Unikernel => {
-                unikernel_nodes.push(node.clone());
-            }
-            data::NodeKind::VirtualMachine => {
-                vm_nodes.push(node.clone());
-            }
+            data::NodeKind::Container => container_nodes.push(node.clone()),
+            data::NodeKind::Unikernel => unikernel_nodes.push(node.clone()),
+            data::NodeKind::VirtualMachine => vm_nodes.push(node.clone()),
+            data::NodeKind::MicroVm => micro_vm_nodes.push(node.clone()),
         }
 
         node_setup_data.push(
@@ -164,6 +125,7 @@ pub(super) async fn create_node_records(
         containers = container_nodes.len(),
         vms = vm_nodes.len(),
         unikernels = unikernel_nodes.len(),
+        micro_vms = micro_vm_nodes.len(),
         "Created all node database records"
     );
     db::store_lab_definition(db, &lab_record_id, manifest)
@@ -177,9 +139,49 @@ pub(super) async fn create_node_records(
         container_nodes,
         unikernel_nodes,
         vm_nodes,
+        micro_vm_nodes,
         lab_node_data,
         node_setup_data,
     })
+}
+
+async fn create_single_node_record(
+    db: &db::Database,
+    lab_record_id: &data::RecordId,
+    node: &topology::NodeExpanded,
+    node_image: &data::NodeConfig,
+) -> Result<data::DbNode> {
+    tracing::info!(
+        node_name = %node.name,
+        node_kind = ?node_image.kind(),
+        node_model = ?node_image.model,
+        "Creating node database record"
+    );
+    let lab_node = db::create_node(
+        db,
+        &node.name,
+        node.index,
+        db::get_image_id(node_image)?,
+        lab_record_id.clone(),
+    )
+    .await?;
+    let lab_node = node_resources::store_node_resources(
+        db,
+        &lab_node,
+        node_resources::planned_resources(node, node_image),
+    )
+    .await?;
+    db::update_node_ready_check(
+        db,
+        db::get_node_id(&lab_node)?,
+        &node_ops::stored_ready_check(
+            node.model_kind,
+            &node.ready_check,
+            effective_ztp(node.ztp.method, node_image),
+            node.ztp.config.is_some(),
+        ),
+    )
+    .await
 }
 
 /// The node's interfaces, by index: management, reserved, then each data interface on its link
@@ -299,10 +301,10 @@ async fn node_setup(
             data::NodeKind::Container => {
                 network::create_bridge(&network.bridge_name, &network.network_name).await?;
             }
-            data::NodeKind::Unikernel => {
+            data::NodeKind::Unikernel | data::NodeKind::MicroVm => {
                 tracing::warn!(
                     node_name = %node.name,
-                    "Skipping isolated network creation for unikernel node"
+                    "Skipping isolated network creation for unikernel or microVM node"
                 );
             }
         }

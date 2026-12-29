@@ -46,8 +46,8 @@ pub use backup::BackupResponse;
 pub use cluster::{AddressRange, ClusterCni, ClusterMember, ClusterPlan, ClusterRole};
 
 pub use config::{
-    ClientConfig, Config, HostMemorySettings, OtelConfig, ScannerConfig, ServerConnection, Sherpa,
-    TailscaleGatewaySettings, TlsConfig,
+    ClientConfig, Config, FirecrackerSettings, HostMemorySettings, OtelConfig, ScannerConfig,
+    ServerConnection, Sherpa, TailscaleGatewaySettings, TlsConfig,
 };
 pub use console::ConsoleCheck;
 pub use container::{ContainerImage, ContainerMount, ContainerNetworkAttachment};
@@ -98,9 +98,9 @@ pub use network::{BridgeKind, LabSubnets, NetworkV4, NetworkV6, SherpaNetwork};
 pub use node::{
     BiosTypes, BootDiskSettings, CdromSettings, ContainerSettings, CpuArchitecture, CpuSettings,
     InterfaceDeviceSettings, InterfaceSettings, InterfaceType, KindSettings, MachineSettings,
-    MachineType, NodeConfig, NodeKind, NodeModel, NodeState, OsVariant, UnikernelBootMode,
-    UnikernelCpuSettings, UnikernelMachineSettings, UnikernelSettings, VmCpuSettings, VmSettings,
-    Ztp, ZtpSettings,
+    MachineType, MicroVmInterfaceSettings, MicroVmSettings, NodeConfig, NodeKind, NodeModel,
+    NodeState, OsVariant, UnikernelBootMode, UnikernelCpuSettings, UnikernelMachineSettings,
+    UnikernelSettings, VmCpuSettings, VmSettings, Ztp, ZtpSettings,
 };
 pub use node_lifecycle::{Halt, Observation, OperationEvent, Probe, Refused, Runtime};
 pub use performance::{

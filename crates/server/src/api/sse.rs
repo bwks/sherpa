@@ -186,6 +186,7 @@ fn render_up_summary(response: &UpResponse) -> String {
             containers: response.summary.containers_created,
             vms: response.summary.vms_created,
             unikernels: response.summary.unikernels_created,
+            micro_vms: response.summary.micro_vms_created,
             networks: response.summary.networks_created,
             bridges: response.summary.bridges_created,
             interfaces: response.summary.interfaces_created,

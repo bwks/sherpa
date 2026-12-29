@@ -22,6 +22,7 @@ use crate::services::image_lifecycle::{
 use crate::services::lab_definition;
 use crate::services::lab_info;
 use crate::services::lab_operations::LabOperation;
+use crate::services::micro_vm;
 use crate::services::progress::ProgressSender;
 use crate::services::sandbox::{self, SandboxBase};
 use crate::services::talos;
@@ -73,6 +74,7 @@ pub(super) struct Redeploy<'a> {
     pub(super) owner_account: GuestAccount,
     pub(super) secrets: Option<Vec<data::SecretFile>>,
     pub(super) image_guard: ImageLease,
+    pub(super) kernel_guard: Option<ImageLease>,
     pub(super) sandbox_base: Option<SandboxBase>,
     pub(super) vm_sandbox: Option<data::DbVmSandbox>,
     pub(super) admission: Admission,
@@ -103,6 +105,7 @@ struct LoadedNode {
     node_image: data::NodeConfig,
     data_interface_count: u8,
     image_guard: ImageLease,
+    kernel_guard: Option<ImageLease>,
     sandbox_base: Option<SandboxBase>,
     vm_sandbox: Option<data::DbVmSandbox>,
 }
@@ -156,6 +159,7 @@ pub(super) async fn load_redeploy<'a>(
         node_image,
         data_interface_count,
         image_guard,
+        kernel_guard,
         sandbox_base,
         vm_sandbox,
     } = load_node(
@@ -227,6 +231,7 @@ pub(super) async fn load_redeploy<'a>(
         secrets,
         definition,
         image_guard,
+        kernel_guard,
         sandbox_base,
         vm_sandbox,
         admission: admitted,
@@ -408,6 +413,7 @@ async fn load_node(
     };
     validate_sandbox_volumes(sandbox_volume_sources(target_node, &node_image)).await?;
     let image_guard = lease_image(model_kind, &node_image.version).await;
+    let kernel_guard = lease_micro_vm_kernel(state, target_node, &node_image).await?;
     validate_sandbox_image(
         node_name,
         model_kind,
@@ -415,24 +421,10 @@ async fn load_node(
         &node_image,
     )?;
     if node_image.kind() == data::NodeKind::Container {
-        let repo = validate_container_repo(
-            node_name,
-            node_image.model,
-            &node_image.version,
-            node_image.container_repo(target_node.image.as_deref()),
-        )?;
-        check_container_image(
-            &state.docker,
-            node_name,
-            node_image.model,
-            &repo,
-            &node_image.version,
-        )
-        .await?;
-        target_node.image = Some(repo);
+        resolve_container_image(state, target_node, &node_image).await?;
     }
     validate_disk_method(
-        node_name,
+        &target_node.name,
         target_node.boot_disk.clone_method,
         &node_image,
         &state.config.images_dir,
@@ -444,9 +436,60 @@ async fn load_node(
         node_image,
         data_interface_count,
         image_guard,
+        kernel_guard,
         sandbox_base,
         vm_sandbox,
     })
+}
+
+async fn lease_micro_vm_kernel(
+    state: &AppState,
+    target_node: &topology::NodeExpanded,
+    node_image: &data::NodeConfig,
+) -> Result<Option<ImageLease>> {
+    if node_image.kind() != data::NodeKind::MicroVm {
+        return Ok(None);
+    }
+    let all_images = db::list_node_images(&state.db)
+        .await
+        .context("Failed to list node images for microVM kernel resolution")?;
+    let kernel = micro_vm::resolve_kernel(
+        target_node,
+        node_image,
+        &all_images,
+        &state.config.images_dir,
+    )?;
+    state
+        .firecracker
+        .ping()
+        .await
+        .context("Firecracker microVM daemon (sherpa-fcmd) is required for microVM nodes")?;
+    Ok(Some(
+        lease_image(kernel.image.model_kind()?, &kernel.image.version).await,
+    ))
+}
+
+async fn resolve_container_image(
+    state: &AppState,
+    target_node: &mut topology::NodeExpanded,
+    node_image: &data::NodeConfig,
+) -> Result<()> {
+    let repo = validate_container_repo(
+        &target_node.name,
+        node_image.model,
+        &node_image.version,
+        node_image.container_repo(target_node.image.as_deref()),
+    )?;
+    check_container_image(
+        &state.docker,
+        &target_node.name,
+        node_image.model,
+        &repo,
+        &node_image.version,
+    )
+    .await?;
+    target_node.image = Some(repo);
+    Ok(())
 }
 
 /// The image a redeployed node of `model_kind` is rebuilt from: its `version`, or else the
@@ -590,9 +633,12 @@ async fn check_fits_server(
             .context("Failed to connect to libvirt")?,
     );
     let admitted = admission::admit_lab_nodes(
-        &state.db,
-        &qemu_conn,
-        &state.docker,
+        &admission::AdmissionHost {
+            db: &state.db,
+            qemu_conn: &qemu_conn,
+            docker: &state.docker,
+            firecracker: &state.firecracker,
+        },
         requester,
         state.config.host_memory,
         lab_id,

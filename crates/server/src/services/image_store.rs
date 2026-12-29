@@ -40,18 +40,25 @@ const PARTIAL_SUFFIX: &str = ".partial";
 pub(crate) enum ImageKind {
     VirtualMachine,
     Unikernel,
+    MicroVm,
     Sandbox,
 }
 
 impl ImageKind {
     /// Every kind folder.
-    pub(crate) const ALL: [ImageKind; 3] = [Self::VirtualMachine, Self::Unikernel, Self::Sandbox];
+    pub(crate) const ALL: [ImageKind; 4] = [
+        Self::VirtualMachine,
+        Self::Unikernel,
+        Self::MicroVm,
+        Self::Sandbox,
+    ];
 
     /// The kind folder of the disk images of node kind `kind`; `None` for a container.
     pub(crate) fn of(kind: NodeKind) -> Option<Self> {
         match kind {
             NodeKind::VirtualMachine => Some(Self::VirtualMachine),
             NodeKind::Unikernel => Some(Self::Unikernel),
+            NodeKind::MicroVm => Some(Self::MicroVm),
             NodeKind::Container => None,
         }
     }
@@ -61,6 +68,7 @@ impl ImageKind {
         match self {
             Self::VirtualMachine => "virtual_machine",
             Self::Unikernel => "unikernel",
+            Self::MicroVm => "micro_vm",
             Self::Sandbox => SANDBOX_STORE_DIR,
         }
     }

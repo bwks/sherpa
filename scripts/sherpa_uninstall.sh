@@ -417,6 +417,16 @@ remove_systemd_service() {
         fi
     fi
     
+    # Remove sherpa-fcmd service if installed
+    if systemctl list-unit-files | grep -q "^sherpa-fcmd.service"; then
+        print_info "Stopping and disabling sherpa-fcmd service..."
+        systemctl stop sherpa-fcmd.service 2>/dev/null || true
+        systemctl disable sherpa-fcmd.service 2>/dev/null || true
+    fi
+    if [ -f /etc/systemd/system/sherpa-fcmd.service ]; then
+        rm -f /etc/systemd/system/sherpa-fcmd.service || print_warning "Failed to remove sherpa-fcmd.service"
+    fi
+
     # Remove logrotate config
     print_info "Removing logrotate configuration..."
     if [ -f /etc/logrotate.d/sherpad ]; then
@@ -470,9 +480,11 @@ remove_sherpad_binary() {
 
     # The copy sherpa_update.sh keeps while it installs, for going back when the new release does
     # not start.
-    rm -f "${SHERPA_BASE_DIR}/bin/sherpad.previous"
+    rm -f "${SHERPA_BASE_DIR}/bin/sherpad.previous" "${SHERPA_BASE_DIR}/bin/sherpa-fcmd.previous"
+    rm -f "${SHERPA_BASE_DIR}/bin/sherpa-fcmd"
 
     remove_binary_symlink /usr/local/bin/sherpad "${SHERPA_BASE_DIR}/bin/sherpad"
+    remove_binary_symlink /usr/local/bin/sherpa-fcmd "${SHERPA_BASE_DIR}/bin/sherpa-fcmd"
     if [ "$REMOVE_ALL" = true ]; then
         remove_binary_symlink /usr/local/bin/sherpa "${SHERPA_BASE_DIR}/bin/sherpa"
     fi

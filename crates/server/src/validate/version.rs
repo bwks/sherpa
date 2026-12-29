@@ -104,7 +104,7 @@ pub fn validate_and_resolve_node_versions(
                     repo,
                 )?);
             }
-            NodeKind::VirtualMachine | NodeKind::Unikernel => {
+            NodeKind::VirtualMachine | NodeKind::Unikernel | NodeKind::MicroVm => {
                 validate_disk_image(&node.name, node_image, &resolved_version, images_dir)?;
             }
         }
@@ -201,7 +201,7 @@ fn validate_disk_image(
     images_dir: &str,
 ) -> Result<()> {
     let model = node_image.model;
-    let filename = image_filename(&node_image.settings).with_context(|| {
+    let filename = image_filename(model, &node_image.settings).with_context(|| {
         format!("Node '{node_name}' (model: {model}) is a container, which has no disk image")
     })?;
     let path = ImagePaths::at(images_dir)

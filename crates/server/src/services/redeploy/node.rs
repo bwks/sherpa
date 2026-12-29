@@ -13,6 +13,7 @@ use tracing::instrument;
 
 use super::container::{redeploy_container, redeploy_sandbox};
 use super::context::{Redeploy, load_redeploy};
+use super::micro_vm::redeploy_micro_vm;
 use super::teardown::{destroy_node, recreate_vm_networks};
 use super::vm::redeploy_vm;
 use crate::auth::context::AuthContext;
@@ -309,6 +310,7 @@ async fn rebuild(redeploy: &mut Redeploy<'_>) -> Result<Vec<LinkReport>> {
         }
         data::NodeKind::Container => redeploy_container(redeploy, &cert_paths).await,
         data::NodeKind::VirtualMachine => redeploy_vm(redeploy, &cert_paths).await,
+        data::NodeKind::MicroVm => redeploy_micro_vm(redeploy, &cert_paths).await,
         data::NodeKind::Unikernel => Err(ServiceError::Invalid(
             "Redeploy not supported for unikernel nodes".to_owned(),
         )

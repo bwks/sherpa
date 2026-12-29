@@ -23,6 +23,7 @@ const CONTAINER_MGMT_INTERFACE: &str = "eth0";
 pub(crate) enum EndDevice {
     Veth(String),
     Tap { domain: String, tap: String },
+    MicroVmTap(String),
 }
 
 /// The host operations that re-attach links, make container veths and set carrier.
@@ -167,6 +168,8 @@ impl LinkHost for KernelHost<'_> {
                 .await
                 .context("The libvirt link state read panicked")?
             }
+            // Firecracker does not expose virtio-net carrier toggling.
+            EndDevice::MicroVmTap(_) => Ok(None),
         }
     }
 
@@ -184,6 +187,7 @@ impl LinkHost for KernelHost<'_> {
                 .await
                 .context("The libvirt link state change panicked")?
             }
+            EndDevice::MicroVmTap(_) => Ok(()),
         }
     }
 

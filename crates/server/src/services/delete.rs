@@ -56,14 +56,15 @@ pub async fn delete_image(
     let paths = ImagePaths::installed();
     let folder_kind = ImageKind::of(kind).unwrap_or(ImageKind::Sandbox);
     let version_dir = paths.version_dir(request.model, folder_kind, &request.version);
-    let image_file =
-        image_filename(&node_image.settings).map(|filename| version_dir.join(filename));
+    let image_file = image_filename(node_image.model, &node_image.settings)
+        .map(|filename| version_dir.join(filename));
     let store_dir = (kind == NodeKind::Container).then_some(&version_dir);
-    match store_dir {
-        Some(store_dir) => ensure_store_has_no_overlays(state.qemu.as_ref(), store_dir),
-        None => ensure_image_has_no_overlays(state.qemu.as_ref(), &version_dir),
-    }
-    .map_err(|error| {
+    let overlay_check = match (kind, store_dir) {
+        (NodeKind::MicroVm, _) => Ok(()),
+        (_, Some(store_dir)) => ensure_store_has_no_overlays(state.qemu.as_ref(), store_dir),
+        (_, None) => ensure_image_has_no_overlays(state.qemu.as_ref(), &version_dir),
+    };
+    overlay_check.map_err(|error| {
         if ServiceError::find(&error).and_then(ServiceError::category)
             == Some(ServiceCategory::Conflict)
         {

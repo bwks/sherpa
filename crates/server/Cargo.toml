@@ -12,6 +12,7 @@ time = "0.3"
 
 shared = { path = "../shared", features = ["netinfo"] }
 container = { path = "../container" }
+firecracker = { path = "../firecracker" }
 topology = { path = "../topology" }
 template = { path = "../template" }
 libvirt = { path = "../libvirt" }

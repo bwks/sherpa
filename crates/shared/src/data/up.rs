@@ -128,6 +128,8 @@ pub struct UpSummary {
     pub containers_created: usize,
     pub vms_created: usize,
     pub unikernels_created: usize,
+    #[serde(default)]
+    pub micro_vms_created: usize,
     pub networks_created: usize,
     pub bridges_created: usize,
     pub interfaces_created: usize,
