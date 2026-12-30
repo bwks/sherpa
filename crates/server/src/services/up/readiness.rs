@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
 use bollard::secret::ContainerStateStatusEnum;
+use futures::future::join_all;
 use tracing::instrument;
 
 use super::context::LabBuild;
@@ -31,7 +32,7 @@ use shared::konst::{CONTAINER_SECRETS_DIR, SSH_PORT};
 /// root password, exits a moment after Docker reports it running.
 const CONTAINER_SETTLE: Duration = Duration::from_secs(5);
 /// The shortest wait between two polls, so a container between states is not polled in a loop.
-const MIN_POLL_INTERVAL: Duration = Duration::from_secs(1);
+const MIN_POLL_INTERVAL: Duration = Duration::from_millis(250);
 /// How many of its last log lines a container that exited reports.
 const EXIT_LOG_LINES: u32 = 10;
 
@@ -104,6 +105,7 @@ pub(super) async fn wait_for_nodes(
         connected: HashSet::new(),
         settling: HashMap::new(),
         waiting_for_port: HashSet::new(),
+        waiting_reported: HashMap::new(),
         nodes: Vec::new(),
         errors: Vec::new(),
         sandbox_watches,
@@ -130,16 +132,7 @@ pub(super) async fn wait_for_nodes(
                 None => readiness.start_container(container).await?,
             }
         }
-        for vm in inputs.vm_nodes {
-            if !readiness.connected.contains(&vm.name) {
-                readiness.check_vm(vm).await?;
-            }
-        }
-        for micro_vm in inputs.micro_vm_nodes {
-            if !readiness.connected.contains(&micro_vm.name) {
-                readiness.check_vm(micro_vm).await?;
-            }
-        }
+        readiness.check_pending_vms().await?;
         for unikernel in inputs.unikernel_nodes {
             if !readiness.connected.contains(&unikernel.name) {
                 readiness.check_unikernel(unikernel).await?;
@@ -147,6 +140,7 @@ pub(super) async fn wait_for_nodes(
         }
         if readiness.connected.len() < all_nodes.len() {
             let interval = poll_interval(
+                started.elapsed(),
                 readiness
                     .settling
                     .iter()
@@ -261,6 +255,7 @@ struct Readiness<'a, 'b> {
     connected: HashSet<String>,
     settling: HashMap<String, Instant>,
     waiting_for_port: HashSet<String>,
+    waiting_reported: HashMap<String, Instant>,
     nodes: Vec<data::NodeInfo>,
     errors: Vec<data::UpError>,
     sandbox_watches: HashMap<String, StatusWatch>,
@@ -790,58 +785,90 @@ impl Readiness<'_, '_> {
         Ok(())
     }
 
-    /// Check a VM's readiness port; once it answers, and a Windows node's SSH server runs with
-    /// Sherpa's config, record the SSH host key it offered.
-    async fn check_vm(&mut self, vm: &topology::NodeExpanded) -> Result<()> {
-        let Some(record) = self
+    /// Probe every pending VM and microVM concurrently; once one answers (and a Windows node's
+    /// SSH server shows Sherpa's ready marker), record the SSH host key it offered.
+    async fn check_pending_vms(&mut self) -> Result<()> {
+        let vms: Vec<&topology::NodeExpanded> = self
             .inputs
-            .ztp_records
+            .vm_nodes
             .iter()
-            .find(|record| record.node_name == vm.name)
-        else {
+            .chain(self.inputs.micro_vm_nodes.iter())
+            .filter(|vm| !self.connected.contains(&vm.name))
+            .collect();
+        if vms.is_empty() {
             return Ok(());
-        };
-        // The check stored for the node: the manifest's port, else the model's own, SSH or the
-        // Talos API for Talos Linux; and, for a Windows node, whose SSH server answers before its
-        // owner can log in, Sherpa's ready marker.
-        let ready_check = self.node_data(&vm.name)?.record.ready_check.clone();
-        let ready_port = ready_check
-            .port
-            .with_context(|| format!("VM '{}' has no readiness port", vm.name))?;
-        let ready_label = node_ops::ready_port_label(ready_port);
-        match node_ops::check_vm_ready(
-            &record.ipv4_address.to_string(),
-            ready_port,
-            ready_check.sshd_marker,
+        }
+        let mut probes = Vec::with_capacity(vms.len());
+        for vm in vms {
+            let Some(record) = self
+                .inputs
+                .ztp_records
+                .iter()
+                .find(|record| record.node_name == vm.name)
+            else {
+                continue;
+            };
+            // The check stored for the node: the manifest's port, else the model's own, SSH or the
+            // Talos API for Talos Linux; and, for a Windows node, whose SSH server answers before
+            // its owner can log in, Sherpa's ready marker.
+            let ready_check = self.node_data(&vm.name)?.record.ready_check.clone();
+            let ready_port = ready_check
+                .port
+                .with_context(|| format!("VM '{}' has no readiness port", vm.name))?;
+            probes.push((
+                vm,
+                record.ipv4_address.to_string(),
+                ready_port,
+                ready_check.sshd_marker,
+            ));
+        }
+
+        let results = join_all(
+            probes
+                .iter()
+                .map(|(_, ip, port, marker)| node_ops::check_vm_ready(ip, *port, *marker)),
         )
-        .await?
-        {
-            VmReadiness::Ready { host_key } => {
-                tracing::info!(node_name = %vm.name, ipv4 = %record.ipv4_address, ready_port, "VM ready");
-                let _ = self.build.progress.send_status(
-                    format!("Node {} - Ready ({ready_label} reachable)", vm.name),
-                    StatusKind::Done,
-                );
-                let state = self
-                    .record(
-                        &vm.name,
-                        &[OperationEvent::Launched, OperationEvent::Ready],
-                        host_key.as_deref(),
-                    )
-                    .await?;
-                self.connected(
-                    vm,
-                    state,
-                    Some(record.ipv4_address.to_string()),
-                    vm.model_kind.has_ssh().then_some(SSH_PORT),
-                );
-            }
-            VmReadiness::NotReady => {
-                tracing::debug!(node_name = %vm.name, ready_port, "Waiting for VM readiness port");
-                let _ = self.build.progress.send_status(
-                    format!("Node {} - Waiting for {ready_label}", vm.name),
-                    StatusKind::Waiting,
-                );
+        .await;
+
+        let report_interval = Duration::from_secs(READINESS_SLEEP);
+        for ((vm, ipv4, ready_port, _), result) in probes.into_iter().zip(results) {
+            let ready_label = node_ops::ready_port_label(ready_port);
+            match result? {
+                VmReadiness::Ready { host_key } => {
+                    tracing::info!(node_name = %vm.name, %ipv4, ready_port, "VM ready");
+                    let _ = self.build.progress.send_status(
+                        format!("Node {} - Ready ({ready_label} reachable)", vm.name),
+                        StatusKind::Done,
+                    );
+                    let state = self
+                        .record(
+                            &vm.name,
+                            &[OperationEvent::Launched, OperationEvent::Ready],
+                            host_key.as_deref(),
+                        )
+                        .await?;
+                    self.connected(
+                        vm,
+                        state,
+                        Some(ipv4),
+                        vm.model_kind.has_ssh().then_some(SSH_PORT),
+                    );
+                }
+                VmReadiness::NotReady => {
+                    tracing::debug!(node_name = %vm.name, ready_port, "Waiting for VM readiness port");
+                    let should_report = self
+                        .waiting_reported
+                        .get(&vm.name)
+                        .is_none_or(|last| last.elapsed() >= report_interval);
+                    if should_report {
+                        self.waiting_reported
+                            .insert(vm.name.clone(), Instant::now());
+                        let _ = self.build.progress.send_status(
+                            format!("Node {} - Waiting for {ready_label}", vm.name),
+                            StatusKind::Waiting,
+                        );
+                    }
+                }
             }
         }
         Ok(())
@@ -1038,15 +1065,15 @@ fn check_started_container(
     }
 }
 
-/// How long to wait before the next poll: until the first settling container is due, given how
-/// long each has run, but never longer than `READINESS_SLEEP` or shorter than
-/// `MIN_POLL_INTERVAL`.
-fn poll_interval(settling_for: impl Iterator<Item = Duration>) -> Duration {
+/// How long to wait before the next poll: until the first settling container is due, or the
+/// adaptive readiness interval for `elapsed`, never shorter than `MIN_POLL_INTERVAL`.
+fn poll_interval(elapsed: Duration, settling_for: impl Iterator<Item = Duration>) -> Duration {
+    let base = node_ops::readiness_poll_interval(elapsed);
     settling_for
         .map(|running_for| CONTAINER_SETTLE.saturating_sub(running_for))
         .min()
-        .unwrap_or(Duration::from_secs(READINESS_SLEEP))
-        .clamp(MIN_POLL_INTERVAL, Duration::from_secs(READINESS_SLEEP))
+        .map_or(base, |remaining| remaining.min(base))
+        .clamp(MIN_POLL_INTERVAL, base)
 }
 
 /// The critical error for a container node whose process stopped running before it was ready,

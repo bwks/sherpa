@@ -336,20 +336,19 @@ pub(crate) fn remove_spec(lab_dir: &Path, node_name: &str) -> Result<()> {
     }
 }
 
-/// Provision rootfs + optional seed ISO, persist `spec`, and start the microVM via `sherpa-firecrackerd`.
+/// Provision rootfs + optional seed ISO and persist `spec` for a microVM.
 ///
 /// Holds `image_leases` across the blocking disk copy so an image delete cannot race provisioning.
 ///
 /// # Errors
 ///
-/// Fails when disk provisioning, spec persistence, or `sherpa-firecrackerd` start fails.
-#[instrument(skip(client, provision, image_leases, progress), fields(vm_id = %provision.spec.id))]
-pub(crate) async fn provision_and_start(
-    client: &FirecrackerClient,
+/// Fails when disk provisioning or spec persistence fails.
+#[instrument(skip(provision, image_leases, progress), fields(vm_id = %provision.spec.id))]
+pub(crate) async fn provision_disks(
     provision: MicroVmProvision,
     image_leases: Vec<ImageLease>,
     progress: &ProgressSender,
-) -> Result<()> {
+) -> Result<MicroVmProvision> {
     let node_name = provision.node_name.clone();
     let vm_id = provision.spec.id.clone();
     let _ = progress.send_status(
@@ -389,7 +388,22 @@ pub(crate) async fn provision_and_start(
     .context("MicroVM disk provisioning task panicked")??;
 
     save_spec(Path::new(&provision.lab_dir), &node_name, &provision.spec)?;
+    Ok(provision)
+}
 
+/// Start an already-provisioned microVM via `sherpa-firecrackerd`.
+///
+/// # Errors
+///
+/// Fails when `sherpa-firecrackerd` fails to start the microVM.
+#[instrument(skip(client, provision, progress), fields(vm_id = %provision.spec.id))]
+pub(crate) async fn start_provisioned(
+    client: &FirecrackerClient,
+    provision: MicroVmProvision,
+    progress: &ProgressSender,
+) -> Result<()> {
+    let node_name = provision.node_name;
+    let vm_id = provision.spec.id.clone();
     let _ = progress.send_status(
         format!("Starting microVM: {node_name}"),
         StatusKind::Progress,

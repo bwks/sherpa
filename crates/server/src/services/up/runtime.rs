@@ -199,35 +199,62 @@ pub(super) async fn create_unikernels(
     Ok(())
 }
 
-/// Provision and start every Firecracker microVM in parallel, removing each node's staged boot
-/// folder once its seed ISO has been copied into the microVM disks directory.
+/// Spawn rootfs and seed ISO provisioning tasks for every microVM so disk copies overlap with
+/// boot container startup and libvirt disk cloning.
+pub(super) fn spawn_micro_vm_disk_provisioning(
+    build: &LabBuild<'_>,
+    provisions: Vec<MicroVmProvision>,
+    image_leases: &[ImageLease],
+) -> Vec<JoinHandle<Result<MicroVmProvision>>> {
+    let progress = build.progress;
+    provisions
+        .into_iter()
+        .map(|provision| {
+            let leases = image_leases.to_vec();
+            let progress = progress.clone();
+            task::spawn(
+                async move { micro_vm::provision_disks(provision, leases, &progress).await },
+            )
+        })
+        .collect()
+}
+
+/// Wait for any in-flight microVM disk provisioning tasks to finish before returning an error
+/// from an earlier phase, so rollback never races a running disk copy.
+pub(super) async fn drain_micro_vm_disk_tasks(tasks: Vec<JoinHandle<Result<MicroVmProvision>>>) {
+    for task in tasks {
+        let _ = task.await;
+    }
+}
+
+/// Wait for microVM disk provisioning tasks and start every Firecracker microVM in parallel,
+/// removing each node's staged boot folder once its seed ISO has been copied.
 #[instrument(skip_all, fields(lab_id = %build.lab_id))]
 pub(super) async fn create_micro_vms(
     build: &LabBuild<'_>,
-    provisions: Vec<MicroVmProvision>,
-    image_leases: Vec<ImageLease>,
+    disk_tasks: Vec<JoinHandle<Result<MicroVmProvision>>>,
 ) -> Result<()> {
-    if provisions.is_empty() {
+    if disk_tasks.is_empty() {
         return Ok(());
     }
     let progress = build.progress;
     let _ = progress.send_status(
-        format!("Creating {} microVMs in parallel", provisions.len()),
+        format!("Creating {} microVMs in parallel", disk_tasks.len()),
         StatusKind::Progress,
     );
-    let boot_dirs: Vec<String> = provisions
+    let provisioned = join_all_tasks(disk_tasks, "MicroVM disk provisioning").await?;
+    let boot_dirs: Vec<String> = provisioned
         .iter()
         .map(|provision| node_ops::vm_boot_dir(&provision.lab_dir, &provision.node_name))
         .collect();
-    let tasks = provisions
+    let tasks = provisioned
         .into_iter()
         .map(|provision| {
             let client = Arc::clone(build.firecracker);
-            let leases = image_leases.clone();
             let progress = progress.clone();
-            task::spawn(async move {
-                micro_vm::provision_and_start(&client, provision, leases, &progress).await
-            })
+            task::spawn(
+                async move { micro_vm::start_provisioned(&client, provision, &progress).await },
+            )
         })
         .collect();
     let result = join_all_tasks(tasks, "MicroVM creation").await;

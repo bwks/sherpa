@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use opentelemetry::KeyValue;
+use tokio::task::JoinHandle;
 use tracing::instrument;
 
 use super::context::LabBuild;
@@ -23,6 +24,7 @@ use super::readiness::{NodesReady, ReadinessInputs, wait_for_nodes, write_secret
 use super::records::{NodeRecords, create_node_records, store_ssh_usernames};
 use super::runtime::{
     SandboxNodes, create_micro_vms, create_sandboxes, create_unikernels, create_vms,
+    drain_micro_vm_disk_tasks, spawn_micro_vm_disk_provisioning,
 };
 use super::services::{LabServices, ServiceInputs, record_ready_workers, start_lab_services};
 use super::ztp::{ConfigInputs, NodeConfigs, SandboxRecord, configure_nodes, start_boot_container};
@@ -36,6 +38,7 @@ use crate::services::guest_account::{self, GuestAccount};
 use crate::services::lab_definition;
 use crate::services::lab_lifecycle;
 use crate::services::lab_operations::{self, LabHold, LabOperation, Operation, StopReason};
+use crate::services::micro_vm::MicroVmProvision;
 use crate::services::node_ops::{self, ContainerSettings};
 use crate::services::progress::ProgressSender;
 use crate::services::sandbox::{SandboxHost, StatusWatch};
@@ -735,36 +738,23 @@ impl LabUp<'_> {
         .await?;
         self.phase_done("ZtpGeneration");
 
-        self.start_boot_server(
-            &configs.ztp_dir,
-            network,
-            &configs.ztp_records,
-            &configs.sandbox_records,
-        )
-        .await?;
-
-        self.start_phase(data::UpPhase::DiskCloning, "Cloning disks".to_string())?;
-        let boot_dirs: Vec<PathBuf> = records
-            .vm_nodes
-            .iter()
-            .map(|node| PathBuf::from(node_ops::vm_boot_dir(self.build.lab_dir, &node.name)))
-            .collect();
-        node_ops::clone_node_disks(
-            self.build.qemu_conn.clone(),
-            mem::take(&mut configs.clone_disks),
-            self.build.lab_id,
-            self.build.progress,
-            self.plan.image_guards.clone(),
-            &boot_dirs,
-        )
-        .await?;
-        self.phase_done("DiskCloning");
-
-        self.start_phase(data::UpPhase::VmCreation, "Creating VMs".to_string())?;
-        let secret_mounts = write_secret_mounts(&self.build, self.node_secrets)?;
-        let sandbox_watches = self
-            .create_runtimes(records, network, links, &secret_mounts, &mut configs)
-            .await?;
+        // Start copying microVM rootfs disks while the boot container starts and VM disks clone.
+        let mut micro_vm_disk_tasks = spawn_micro_vm_disk_provisioning(
+            &self.build,
+            mem::take(&mut configs.micro_vm_provisions),
+            &self.plan.image_guards,
+        );
+        let runtimes_result = self
+            .start_boot_and_runtimes(
+                records,
+                network,
+                links,
+                &mut configs,
+                &mut micro_vm_disk_tasks,
+            )
+            .await;
+        drain_micro_vm_disk_tasks(micro_vm_disk_tasks).await;
+        let (sandbox_watches, secret_mounts) = runtimes_result?;
         // Every disk and domain exists; stop holding the disk images.
         self.plan.image_guards.clear();
 
@@ -794,6 +784,57 @@ impl LabUp<'_> {
             p2p,
             sandbox_watches,
         })
+    }
+
+    async fn start_boot_and_runtimes(
+        &mut self,
+        records: &NodeRecords,
+        network: &LabNetwork,
+        links: &LinkRecords,
+        configs: &mut NodeConfigs,
+        micro_vm_disk_tasks: &mut Vec<JoinHandle<Result<MicroVmProvision>>>,
+    ) -> Result<(
+        HashMap<String, StatusWatch>,
+        HashMap<String, data::ContainerMount>,
+    )> {
+        self.start_boot_server(
+            &configs.ztp_dir,
+            network,
+            &configs.ztp_records,
+            &configs.sandbox_records,
+        )
+        .await?;
+
+        self.start_phase(data::UpPhase::DiskCloning, "Cloning disks".to_string())?;
+        let boot_dirs: Vec<PathBuf> = records
+            .vm_nodes
+            .iter()
+            .map(|node| PathBuf::from(node_ops::vm_boot_dir(self.build.lab_dir, &node.name)))
+            .collect();
+        node_ops::clone_node_disks(
+            self.build.qemu_conn.clone(),
+            mem::take(&mut configs.clone_disks),
+            self.build.lab_id,
+            self.build.progress,
+            self.plan.image_guards.clone(),
+            &boot_dirs,
+        )
+        .await?;
+        self.phase_done("DiskCloning");
+
+        self.start_phase(data::UpPhase::VmCreation, "Creating VMs".to_string())?;
+        let secret_mounts = write_secret_mounts(&self.build, self.node_secrets)?;
+        let sandbox_watches = self
+            .create_runtimes(
+                records,
+                network,
+                links,
+                &secret_mounts,
+                configs,
+                micro_vm_disk_tasks,
+            )
+            .await?;
+        Ok((sandbox_watches, secret_mounts))
     }
 
     /// Prepare the containers' data networks (phase 12), start the containers and wait for
@@ -895,6 +936,7 @@ impl LabUp<'_> {
         links: &LinkRecords,
         secret_mounts: &HashMap<String, data::ContainerMount>,
         configs: &mut NodeConfigs,
+        micro_vm_disk_tasks: &mut Vec<JoinHandle<Result<MicroVmProvision>>>,
     ) -> Result<HashMap<String, StatusWatch>> {
         create_vms(&self.build, mem::take(&mut configs.domains)).await?;
         let sandbox_watches = create_sandboxes(
@@ -922,12 +964,7 @@ impl LabUp<'_> {
         .await?;
         self.phase_done("VmCreation");
         create_unikernels(&self.build, mem::take(&mut configs.unikernel_domains)).await?;
-        create_micro_vms(
-            &self.build,
-            mem::take(&mut configs.micro_vm_provisions),
-            self.plan.image_guards.clone(),
-        )
-        .await?;
+        create_micro_vms(&self.build, mem::take(micro_vm_disk_tasks)).await?;
         Ok(sandbox_watches)
     }
 

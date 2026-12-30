@@ -103,9 +103,11 @@ pub(super) async fn redeploy_micro_vm(
     if let Some(kernel_guard) = &redeploy.kernel_guard {
         leases.push(kernel_guard.clone());
     }
-    let started =
-        micro_vm::provision_and_start(&redeploy.state.firecracker, provision, leases, progress)
-            .await;
+    let started = async {
+        let provisioned = micro_vm::provision_disks(provision, leases, progress).await?;
+        micro_vm::start_provisioned(&redeploy.state.firecracker, provisioned, progress).await
+    }
+    .await;
     let _ = node_ops::remove_vm_boot_dir(Path::new(&boot_dir));
     started?;
 

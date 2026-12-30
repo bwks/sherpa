@@ -85,6 +85,8 @@ async fn poll_until_ready(redeploy: &Redeploy<'_>, ready_port: u16) -> Result<bo
     let ip = redeploy.ipv4.to_string();
     let sshd_marker = redeploy.db_node.ready_check.sshd_marker;
     let start = Instant::now();
+    let report_interval = Duration::from_secs(READINESS_SLEEP);
+    let mut last_reported: Option<Instant> = None;
 
     while start.elapsed() < redeploy.ready_timeout() {
         match node_ops::check_vm_ready(&ip, ready_port, sshd_marker).await? {
@@ -104,13 +106,16 @@ async fn poll_until_ready(redeploy: &Redeploy<'_>, ready_port: u16) -> Result<bo
                 return Ok(true);
             }
             VmReadiness::NotReady => {
-                let _ = redeploy.progress.send_status(
-                    format!("Node {node_name} - Waiting for {ready_label}"),
-                    StatusKind::Waiting,
-                );
+                if last_reported.is_none_or(|last| last.elapsed() >= report_interval) {
+                    last_reported = Some(Instant::now());
+                    let _ = redeploy.progress.send_status(
+                        format!("Node {node_name} - Waiting for {ready_label}"),
+                        StatusKind::Waiting,
+                    );
+                }
                 redeploy
                     .operation
-                    .sleep(Duration::from_secs(READINESS_SLEEP))
+                    .sleep(node_ops::readiness_poll_interval(start.elapsed()))
                     .await?;
             }
         }
