@@ -6,7 +6,7 @@ main at whatever version main has. A merge never releases.
 ## The version
 
 The version is `[workspace.package] version` in the root `Cargo.toml`. Every workspace crate
-inherits it, so `env!("CARGO_PKG_VERSION")` is the same everywhere: both binaries' `--version`,
+inherits it, so `env!("CARGO_PKG_VERSION")` is the same everywhere: each binary's `--version`,
 the server's system handler and the client/server version check. A build of main after a bump
 reports the bumped version, released or not.
 
@@ -48,7 +48,8 @@ as the next bump starts from that release's tag. Keep the gap short: bump, merge
 runs queue. Every job checks out `GITHUB_SHA`, main's tip at the click. `check` fails off main,
 when `vX.Y.Z` is already tagged, or when `CHANGELOG.md` has no `## [X.Y.Z]` section, which is
 the release notes; so a run without a bump, or a second run at the same version, fails there.
-`build-app` builds the CLI for Linux, macOS and Windows and `sherpad` for Linux. `release` tags
+`build-app` builds the CLI for Linux, macOS and Windows, and `sherpad` and `sherpa-firecrackerd`
+for Linux. `release` tags
 `GITHUB_SHA`, not main's tip, which may have moved on, and publishes the release. Nothing in CI
 commits or generates the changelog.
 
