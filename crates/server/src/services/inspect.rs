@@ -210,7 +210,7 @@ async fn devices(
             .list_vms()
             .await
             .inspect_err(|error| {
-                tracing::warn!(%error, "Cannot query sherpa-fcmd; reporting the recorded microVM states");
+                tracing::warn!(%error, "Cannot query sherpa-firecrackerd; reporting the recorded microVM states");
             })
             .ok()
             .map(|vms| vms.into_iter().map(|vm| (vm.id, vm.state)).collect())

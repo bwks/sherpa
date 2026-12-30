@@ -4,8 +4,8 @@ version.workspace = true
 edition = "2024"
 
 [[bin]]
-name = "sherpa-fcmd"
-path = "src/bin/sherpa-fcmd.rs"
+name = "sherpa-firecrackerd"
+path = "src/bin/sherpa_firecrackerd.rs"
 
 [dependencies]
 anyhow = { workspace = true }

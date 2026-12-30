@@ -14,12 +14,12 @@ use tracing_subscriber::EnvFilter;
 
 #[derive(Debug, Parser)]
 #[command(
-    name = "sherpa-fcmd",
+    name = "sherpa-firecrackerd",
     version,
     about = "Sherpa Firecracker microVM host daemon"
 )]
 struct Args {
-    /// UNIX socket path where sherpa-fcmd listens for sherpad requests.
+    /// UNIX socket path where sherpa-firecrackerd listens for sherpad requests.
     #[arg(long, default_value = FIRECRACKER_DAEMON_SOCKET)]
     socket: PathBuf,
 
@@ -39,7 +39,7 @@ struct Args {
     #[arg(long, default_value = "/opt/sherpa/jailer")]
     chroot_base_dir: PathBuf,
 
-    /// Directory where sherpa-fcmd persists microVM specs across restarts.
+    /// Directory where sherpa-firecrackerd persists microVM specs across restarts.
     #[arg(long, default_value = "/opt/sherpa/firecracker/state")]
     state_dir: PathBuf,
 

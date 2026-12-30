@@ -1,5 +1,5 @@
 //! Stages 4 to 6 for a Firecracker microVM: fresh ZTP seed ISO, rootfs provisioning,
-//! starting via `sherpa-fcmd`, re-attaching P2p links, and waiting for readiness.
+//! starting via `sherpa-firecrackerd`, re-attaching P2p links, and waiting for readiness.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;

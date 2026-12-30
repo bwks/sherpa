@@ -228,11 +228,9 @@ async fn check_micro_vm_daemon(
         .iter()
         .any(|node| node.model_kind.kind() == NodeKind::MicroVm)
     {
-        build
-            .firecracker
-            .ping()
-            .await
-            .context("Firecracker microVM daemon (sherpa-fcmd) is required for microVM nodes")?;
+        build.firecracker.ping().await.context(
+            "Firecracker microVM daemon (sherpa-firecrackerd) is required for microVM nodes",
+        )?;
     }
     Ok(())
 }

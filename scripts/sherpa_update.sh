@@ -340,8 +340,8 @@ download_binaries() {
 
     DOWNLOAD_DIR=$(mktemp -d)
 
-    # sherpad is required; sherpa and sherpa-fcmd are optional
-    local binaries="sherpad sherpa sherpa-fcmd"
+    # sherpad is required; sherpa and sherpa-firecrackerd are optional
+    local binaries="sherpad sherpa sherpa-firecrackerd"
     local required_binaries="sherpad"
 
     for binary in $binaries; do
@@ -529,8 +529,8 @@ ensure_symlinks() {
         ln -sf "${SHERPA_BIN_DIR}/sherpa" /usr/local/bin/sherpa
     fi
 
-    if [ -x "${SHERPA_BIN_DIR}/sherpa-fcmd" ]; then
-        ln -sf "${SHERPA_BIN_DIR}/sherpa-fcmd" /usr/local/bin/sherpa-fcmd
+    if [ -x "${SHERPA_BIN_DIR}/sherpa-firecrackerd" ]; then
+        ln -sf "${SHERPA_BIN_DIR}/sherpa-firecrackerd" /usr/local/bin/sherpa-firecrackerd
     fi
 
     print_success "Symlinks up to date"
@@ -1191,7 +1191,7 @@ main() {
     secure_config_files
     ensure_runtime_directory
     start_sherpad
-    rm -f "${SHERPA_BIN_DIR}/sherpad.previous" "${SHERPA_BIN_DIR}/sherpa.previous" "${SHERPA_BIN_DIR}/sherpa-fcmd.previous"
+    rm -f "${SHERPA_BIN_DIR}/sherpad.previous" "${SHERPA_BIN_DIR}/sherpa.previous" "${SHERPA_BIN_DIR}/sherpa-firecrackerd.previous"
     remove_server_ssh_key
     verify_update
 

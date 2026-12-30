@@ -23,7 +23,7 @@ pub const SHERPA_IMAGES_PATH: &str = "/opt/sherpa/images";
 pub const SHERPA_CONTAINERS_PATH: &str = "/opt/sherpa/containers";
 pub const SHERPA_BINS_PATH: &str = "/opt/sherpa/bins";
 pub const SHERPA_LABS_PATH: &str = "/opt/sherpa/labs";
-pub const FIRECRACKER_DAEMON_SOCKET: &str = "/run/sherpa-fcmd/fcmd.sock";
+pub const FIRECRACKER_DAEMON_SOCKET: &str = "/run/sherpa-firecrackerd/firecrackerd.sock";
 pub const FIRECRACKER_DISKS_PATH: &str = "/opt/sherpa/firecracker/disks";
 
 pub const SHERPA_STORAGE_POOL: &str = "sherpa-pool";

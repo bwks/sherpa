@@ -827,7 +827,7 @@ mod tests {
     const MIN_TEST_NODE_MIB: u64 = 256;
 
     fn test_firecracker() -> FirecrackerClient {
-        FirecrackerClient::new("/nonexistent/sherpa-fcmd.sock")
+        FirecrackerClient::new("/nonexistent/sherpa-firecrackerd.sock")
     }
 
     /// The memory in MiB guests may still be given on the server: what the admission allows

@@ -1649,7 +1649,7 @@ chmod +x /var/lib/cloud/scripts/per-boot/carrier.sh
             &query_runtimes(
                 &pair.docker,
                 &pair.qemu,
-                &FirecrackerClient::new("/nonexistent/sherpa-fcmd.sock"),
+                &FirecrackerClient::new("/nonexistent/sherpa-firecrackerd.sock"),
             )
             .await,
             &pair.states,

@@ -14,7 +14,7 @@ pub struct MicroVmInterface {
     pub bridge: Option<String>,
 }
 
-/// Complete specification for launching a Firecracker microVM through `sherpa-fcmd`.
+/// Complete specification for launching a Firecracker microVM through `sherpa-firecrackerd`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MicroVmSpec {
     pub id: String,
@@ -31,7 +31,7 @@ pub struct MicroVmSpec {
     pub console_group: Option<String>,
 }
 
-/// Runtime state of a Firecracker microVM managed by `sherpa-fcmd`.
+/// Runtime state of a Firecracker microVM managed by `sherpa-firecrackerd`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MicroVmState {
@@ -72,7 +72,7 @@ pub enum StopOutcome {
     AlreadyStopped,
 }
 
-/// Typed error code returned over the `sherpa-fcmd` UNIX socket.
+/// Typed error code returned over the `sherpa-firecrackerd` UNIX socket.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ErrorCode {
@@ -93,7 +93,7 @@ impl fmt::Display for ErrorCode {
     }
 }
 
-/// Requests sent from `sherpad` to `sherpa-fcmd`.
+/// Requests sent from `sherpad` to `sherpa-firecrackerd`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum DaemonRequest {
@@ -115,7 +115,7 @@ pub enum DaemonRequest {
     List,
 }
 
-/// Responses returned by `sherpa-fcmd` to `sherpad`.
+/// Responses returned by `sherpa-firecrackerd` to `sherpad`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum DaemonResponse {

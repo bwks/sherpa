@@ -129,7 +129,7 @@ impl Runtimes {
         self.domains.is_some() && self.containers.is_some()
     }
 
-    /// Whether `sherpa-fcmd` answered.
+    /// Whether `sherpa-firecrackerd` answered.
     pub(crate) fn micro_vms_answered(&self) -> bool {
         self.micro_vms.is_some()
     }
@@ -151,7 +151,7 @@ impl Runtimes {
     }
 }
 
-/// Query libvirt, Docker, and `sherpa-fcmd` at the same time, for every domain's, container's,
+/// Query libvirt, Docker, and `sherpa-firecrackerd` at the same time, for every domain's, container's,
 /// and microVM's state.
 #[instrument(skip_all, level = "debug")]
 pub(crate) async fn query_runtimes(
@@ -175,7 +175,7 @@ pub(crate) async fn query_runtimes(
     }
 }
 
-/// Query `sherpa-fcmd` for all microVM states. Returns `None` when `sherpa-fcmd` cannot be
+/// Query `sherpa-firecrackerd` for all microVM states. Returns `None` when `sherpa-firecrackerd` cannot be
 /// reached so existing microVM nodes keep their recorded state.
 async fn query_firecracker_states(
     firecracker: &FirecrackerClient,
@@ -188,7 +188,7 @@ async fn query_firecracker_states(
                 Some(FirecrackerError::DaemonUnavailable { .. })
             ) =>
         {
-            tracing::trace!("sherpa-fcmd unavailable during runtime query");
+            tracing::trace!("sherpa-firecrackerd unavailable during runtime query");
             None
         }
         Err(error) => {

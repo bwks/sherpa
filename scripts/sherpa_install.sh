@@ -851,8 +851,8 @@ install_binaries() {
     trap 'rm -rf "${tmp_dir}"' RETURN
 
     # Download and install each binary
-    # sherpad is required; sherpa and sherpa-fcmd are optional
-    local binaries="sherpad sherpa sherpa-fcmd"
+    # sherpad is required; sherpa and sherpa-firecrackerd are optional
+    local binaries="sherpad sherpa sherpa-firecrackerd"
     local required_binaries="sherpad"
 
     for binary in $binaries; do
@@ -923,9 +923,9 @@ install_binaries() {
         print_success "Symlink created: /usr/local/bin/sherpa"
     fi
 
-    if [ -x "${SHERPA_BASE_DIR}/bin/sherpa-fcmd" ]; then
-        ln -sf "${SHERPA_BASE_DIR}/bin/sherpa-fcmd" /usr/local/bin/sherpa-fcmd
-        print_success "Symlink created: /usr/local/bin/sherpa-fcmd"
+    if [ -x "${SHERPA_BASE_DIR}/bin/sherpa-firecrackerd" ]; then
+        ln -sf "${SHERPA_BASE_DIR}/bin/sherpa-firecrackerd" /usr/local/bin/sherpa-firecrackerd
+        print_success "Symlink created: /usr/local/bin/sherpa-firecrackerd"
     fi
 
     # Verify installations
@@ -1084,24 +1084,24 @@ UNIT
     print_success "Service file installed to /etc/systemd/system/sherpad.service"
 
     # Install Firecracker microVM host daemon unit
-    print_info "Installing sherpa-fcmd systemd service file..."
-    cat > /etc/systemd/system/sherpa-fcmd.service << 'UNIT'
+    print_info "Installing sherpa-firecrackerd systemd service file..."
+    cat > /etc/systemd/system/sherpa-firecrackerd.service << 'UNIT'
 [Unit]
 Description=Sherpa Firecracker MicroVM Daemon
 Documentation=https://github.com/bwks/sherpa
 After=network-online.target
 Wants=network-online.target
-ConditionPathExists=/opt/sherpa/bin/sherpa-fcmd
+ConditionPathExists=/opt/sherpa/bin/sherpa-firecrackerd
 
 [Service]
 Type=simple
 User=root
 Group=root
-RuntimeDirectory=sherpa-fcmd
+RuntimeDirectory=sherpa-firecrackerd
 RuntimeDirectoryMode=0755
 RuntimeDirectoryPreserve=yes
-ExecStart=/opt/sherpa/bin/sherpa-fcmd \
-    --socket /run/sherpa-fcmd/fcmd.sock \
+ExecStart=/opt/sherpa/bin/sherpa-firecrackerd \
+    --socket /run/sherpa-firecrackerd/firecrackerd.sock \
     --socket-group sherpa \
     --chroot-base-dir /opt/sherpa/jailer \
     --state-dir /opt/sherpa/firecracker/state
@@ -1113,8 +1113,8 @@ TasksMax=4096
 [Install]
 WantedBy=multi-user.target
 UNIT
-    chmod 644 /etc/systemd/system/sherpa-fcmd.service
-    print_success "Service file installed to /etc/systemd/system/sherpa-fcmd.service"
+    chmod 644 /etc/systemd/system/sherpa-firecrackerd.service
+    print_success "Service file installed to /etc/systemd/system/sherpa-firecrackerd.service"
 
     # Install environment file example
     print_info "Installing environment file example..."
@@ -1197,8 +1197,8 @@ LOGROTATE
     # must be created first via 'sherpad init')
     print_info "Enabling sherpad service..."
     systemctl enable sherpad.service
-    if [ -x "${SHERPA_BASE_DIR}/bin/sherpa-fcmd" ]; then
-        systemctl enable sherpa-fcmd.service
+    if [ -x "${SHERPA_BASE_DIR}/bin/sherpa-firecrackerd" ]; then
+        systemctl enable sherpa-firecrackerd.service
     fi
     print_success "Service enabled (will start on boot after initialization)"
 

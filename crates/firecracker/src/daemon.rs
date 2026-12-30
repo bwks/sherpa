@@ -1,4 +1,4 @@
-//! `sherpa-fcmd`: host daemon that owns jailed Firecracker microVMs and their console PTYs.
+//! `sherpa-firecrackerd`: host daemon that owns jailed Firecracker microVMs and their console PTYs.
 
 use std::collections::HashMap;
 use std::fs::{self, Permissions};
@@ -37,7 +37,7 @@ const API_SOCKET_TIMEOUT_SECS: u64 = 10;
 const STOP_POLL_MS: u64 = 100;
 const JAIL_ROOT_MODE: u32 = 0o700;
 
-/// Configuration for running `sherpa-fcmd`.
+/// Configuration for running `sherpa-firecrackerd`.
 #[derive(Clone, Debug)]
 pub struct DaemonConfig {
     pub socket_path: PathBuf,
@@ -744,12 +744,12 @@ pub async fn serve<R: RuntimeBackend>(
     fs::set_permissions(socket_path, Permissions::from_mode(DAEMON_SOCKET_MODE))
         .with_context(|| format!("Failed to set mode on {}", socket_path.display()))?;
 
-    tracing::info!(socket = %socket_path.display(), "sherpa-fcmd listening");
+    tracing::info!(socket = %socket_path.display(), "sherpa-firecrackerd listening");
     tokio::pin!(shutdown);
     loop {
         tokio::select! {
             () = &mut shutdown => {
-                tracing::info!("sherpa-fcmd shutting down");
+                tracing::info!("sherpa-firecrackerd shutting down");
                 break;
             }
             accepted = listener.accept() => match accepted {
@@ -757,12 +757,12 @@ pub async fn serve<R: RuntimeBackend>(
                     let daemon = Arc::clone(&daemon);
                     tokio::spawn(async move {
                         if let Err(error) = handle_connection(stream, &daemon).await {
-                            tracing::debug!(%error, "sherpa-fcmd client connection ended with error");
+                            tracing::debug!(%error, "sherpa-firecrackerd client connection ended with error");
                         }
                     });
                 }
                 Err(error) => {
-                    tracing::warn!(%error, "Failed to accept sherpa-fcmd client connection");
+                    tracing::warn!(%error, "Failed to accept sherpa-firecrackerd client connection");
                 }
             }
         }
@@ -890,7 +890,7 @@ mod tests {
     #[tokio::test]
     async fn micro_vm_009_serves_start_inspect_list_stop_and_destroy_over_uds() {
         let dir = tempdir().unwrap();
-        let socket = dir.path().join("fcmd.sock");
+        let socket = dir.path().join("firecrackerd.sock");
         let config = DaemonConfig {
             socket_path: socket.clone(),
             socket_group: None,

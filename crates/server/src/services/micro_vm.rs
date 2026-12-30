@@ -336,13 +336,13 @@ pub(crate) fn remove_spec(lab_dir: &Path, node_name: &str) -> Result<()> {
     }
 }
 
-/// Provision rootfs + optional seed ISO, persist `spec`, and start the microVM via `sherpa-fcmd`.
+/// Provision rootfs + optional seed ISO, persist `spec`, and start the microVM via `sherpa-firecrackerd`.
 ///
 /// Holds `image_leases` across the blocking disk copy so an image delete cannot race provisioning.
 ///
 /// # Errors
 ///
-/// Fails when disk provisioning, spec persistence, or `sherpa-fcmd` start fails.
+/// Fails when disk provisioning, spec persistence, or `sherpa-firecrackerd` start fails.
 #[instrument(skip(client, provision, image_leases, progress), fields(vm_id = %provision.spec.id))]
 pub(crate) async fn provision_and_start(
     client: &FirecrackerClient,
@@ -402,11 +402,11 @@ pub(crate) async fn provision_and_start(
     Ok(())
 }
 
-/// Stop a running microVM cleanly via `sherpa-fcmd`.
+/// Stop a running microVM cleanly via `sherpa-firecrackerd`.
 ///
 /// # Errors
 ///
-/// Fails when `sherpa-fcmd` cannot be reached or fails to stop the microVM.
+/// Fails when `sherpa-firecrackerd` cannot be reached or fails to stop the microVM.
 #[instrument(skip(client), fields(%vm_id))]
 pub(crate) async fn stop_micro_vm(client: &FirecrackerClient, vm_id: &str) -> Result<StopOutcome> {
     match client
@@ -430,7 +430,7 @@ pub(crate) async fn stop_micro_vm(client: &FirecrackerClient, vm_id: &str) -> Re
 ///
 /// # Errors
 ///
-/// Fails when `sherpa-fcmd` fails to destroy the VM (other than `NotFound`) or disk deletion
+/// Fails when `sherpa-firecrackerd` fails to destroy the VM (other than `NotFound`) or disk deletion
 /// fails.
 #[instrument(skip(client), fields(%lab_id, %node_name))]
 pub(crate) async fn destroy_single(
@@ -460,8 +460,8 @@ pub(crate) async fn destroy_single(
 
 /// Destroy all Firecracker microVMs and disks belonging to `lab_id`.
 ///
-/// If `sherpa-fcmd` is unreachable and no lab disks exist in `disks_dir`, this is a no-op so
-/// labs without microVMs destroy cleanly on hosts that do not run `sherpa-fcmd`.
+/// If `sherpa-firecrackerd` is unreachable and no lab disks exist in `disks_dir`, this is a no-op so
+/// labs without microVMs destroy cleanly on hosts that do not run `sherpa-firecrackerd`.
 #[instrument(skip(client, summary, errors), fields(%lab_id), level = "debug")]
 pub(crate) async fn destroy_lab_micro_vms(
     client: &FirecrackerClient,
@@ -521,7 +521,7 @@ pub(crate) async fn destroy_lab_micro_vms(
         {
             tracing::debug!(
                 %lab_id,
-                "sherpa-fcmd unavailable and no microVM disks present; skipping microVM cleanup"
+                "sherpa-firecrackerd unavailable and no microVM disks present; skipping microVM cleanup"
             );
             return;
         }
@@ -529,8 +529,8 @@ pub(crate) async fn destroy_lab_micro_vms(
             had_vm_error = true;
             errors.push(DestroyError::new(
                 "micro_vm",
-                "sherpa-fcmd",
-                Unexpected::log(&error, "Failed to connect to sherpa-fcmd").to_string(),
+                "sherpa-firecrackerd",
+                Unexpected::log(&error, "Failed to connect to sherpa-firecrackerd").to_string(),
             ));
         }
     }
@@ -561,11 +561,11 @@ pub(crate) async fn destroy_lab_micro_vms(
     }
 }
 
-/// Inspect whether `vm_id` is currently tracked in `sherpa-fcmd`, returning `None` if not found.
+/// Inspect whether `vm_id` is currently tracked in `sherpa-firecrackerd`, returning `None` if not found.
 ///
 /// # Errors
 ///
-/// Fails when `sherpa-fcmd` cannot be reached or returns an error.
+/// Fails when `sherpa-firecrackerd` cannot be reached or returns an error.
 #[instrument(skip(client), fields(%vm_id), level = "debug")]
 pub(crate) async fn inspect_state(
     client: &FirecrackerClient,

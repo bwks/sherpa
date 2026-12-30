@@ -1,7 +1,7 @@
 # Firecracker MicroVMs
 
 This document describes how Sherpa runs `micro_vm` nodes using Firecracker, why a separate
-root host daemon (`sherpa-fcmd`) manages Firecracker's `jailer`, how disks, kernels, networking,
+root host daemon (`sherpa-firecrackerd`) manages Firecracker's `jailer`, how disks, kernels, networking,
 consoles, and admission work, and the known limitations.
 
 ## Architecture and privilege boundary
@@ -12,22 +12,22 @@ requires `CAP_SYS_ADMIN` (for `pivot_root`, mount namespaces, and cgroups) and `
 `CAP_SETGID` (to drop into a unique unprivileged UID/GID per microVM).
 
 Rather than elevating `sherpad`, Firecracker execution is isolated in a dedicated root daemon,
-`sherpa-fcmd` (`crates/firecracker/src/bin/sherpa-fcmd.rs`), running under `sherpa-fcmd.service`:
+`sherpa-firecrackerd` (`crates/firecracker/src/bin/sherpa_firecrackerd.rs`), running under `sherpa-firecrackerd.service`:
 
-- **Control socket:** `/run/sherpa-fcmd/fcmd.sock`, owned `root:sherpa` mode `0660`. `sherpad`
+- **Control socket:** `/run/sherpa-firecrackerd/firecrackerd.sock`, owned `root:sherpa` mode `0660`. `sherpad`
   speaks a newline-delimited JSON protocol (`crates/firecracker/src/protocol.rs`) via
   `firecracker::FirecrackerClient` (`crates/firecracker/src/client.rs`).
-- **Per-VM jail:** `sherpa-fcmd` allocates a distinct UID/GID from `200_000..260_000`
+- **Per-VM jail:** `sherpa-firecrackerd` allocates a distinct UID/GID from `200_000..260_000`
   (`crates/firecracker/src/jailer.rs`), stages the kernel, rootfs, and optional NoCloud seed
   ISO inside `/opt/sherpa/jailer/firecracker/<encoded-id>/root/`, and launches `jailer` with
   `--new-pid-ns`, `--cgroup-version 2`, and Firecracker `--enable-pci`.
-- **Restart survival:** microVMs and their console relays run under `sherpa-fcmd`, so a
-  `sherpad` restart does not stop running microVMs or break open serial consoles. `sherpa-fcmd`
+- **Restart survival:** microVMs and their console relays run under `sherpa-firecrackerd`, so a
+  `sherpad` restart does not stop running microVMs or break open serial consoles. `sherpa-firecrackerd`
   persists per-VM metadata under `/opt/sherpa/firecracker/state/` and reconciles live PIDs on
   startup (`crates/firecracker/src/daemon.rs`).
-- **Optional daemon:** `sherpad` connects to `sherpa-fcmd` lazily. Hosts without `sherpa-fcmd`
+- **Optional daemon:** `sherpad` connects to `sherpa-firecrackerd` lazily. Hosts without `sherpa-firecrackerd`
   continue to run VM, container, and unikernel labs normally; `up` and `redeploy` verify
-  `sherpa-fcmd` via `ping` during planning when a lab includes a `micro_vm` node.
+  `sherpa-firecrackerd` via `ping` during planning when a lab includes a `micro_vm` node.
 
 ## Models, images, and storage
 
@@ -62,7 +62,7 @@ in `crates/server/src/services/node_ops.rs`). When ZTP is `cloud_init` or `no_cl
    device password hash, lab CA certificate, text files, environment variables, startup scripts)
    and builds an ISO 9660 `cidata` image via `crates/iso`.
 2. The ISO is copied to `/opt/sherpa/firecracker/disks/<node>-<lab_id>-seed.iso` (mode `0600`)
-   and attached by `sherpa-fcmd` as a read-only virtio block device (`config_iso`, `/dev/vdb`).
+   and attached by `sherpa-firecrackerd` as a read-only virtio block device (`config_iso`, `/dev/vdb`).
 3. `sherpa-router` receives the node's static DHCPv4/DHCPv6 MAC reservation and DNS record, so
    readiness polling and SSH host key capture work identically to QEMU VMs.
 4. Client-side `[nodes.provisioners]` (`ssh`) are enabled for `micro_vm` models
@@ -70,7 +70,7 @@ in `crates/server/src/services/node_ops.rs`). When ZTP is `cloud_init` or `no_cl
 
 ## Networking
 
-`sherpa-fcmd` creates persistent host TAP devices via `network::create_tap`
+`sherpa-firecrackerd` creates persistent host TAP devices via `network::create_tap`
 (`crates/network/src/tap.rs`, using `ip tuntap add ... mode tap user <uid> group <gid> vnet_hdr`
 plus `rtnetlink` for MTU, alias, and state) owned by the microVM's jail UID/GID:
 
@@ -92,7 +92,7 @@ microVM end when its peer stops is unsupported.
 
 ## Serial console
 
-`sherpa-fcmd` allocates a PTY pair (`crates/firecracker/src/console.rs`) whose slave is wired to
+`sherpa-firecrackerd` allocates a PTY pair (`crates/firecracker/src/console.rs`) whose slave is wired to
 the Firecracker process's stdin/stdout (`console=ttyS0`), and relays the PTY master to a UNIX
 socket at `/opt/sherpa/run/console/<lab_id>/<node_index>.serial` (group `kvm`, mode `0660`).
 `sherpad` connects to this socket via `crates/server/src/services/console.rs`, giving `micro_vm`
@@ -112,9 +112,9 @@ VNC console requests for `micro_vm` nodes are refused, pointing to `sherpa conso
 - **Redeploy:** `crates/server/src/services/redeploy/micro_vm.rs` destroys the microVM and its
   disks, regenerates ZTP and seed ISO, provisions a fresh rootfs, starts it, re-attaches links,
   and polls readiness.
-- **Scanner:** `crates/server/src/services/node_lifecycle.rs` queries `sherpa-fcmd` alongside
+- **Scanner:** `crates/server/src/services/node_lifecycle.rs` queries `sherpa-firecrackerd` alongside
   libvirt and Docker and maps `Running`, `Stopped`, and `Crashed` into `Runtime`.
 - **Destroy:** `crates/server/src/services/micro_vm.rs` destroys all lab microVMs via
-  `sherpa-fcmd` and removes all matching `-rootfs.ext4` and `-seed.iso` files under
+  `sherpa-firecrackerd` and removes all matching `-rootfs.ext4` and `-seed.iso` files under
   `/opt/sherpa/firecracker/disks`, while `crates/server/src/services/destroy.rs` cleans any
   remaining `mvm*` / `mvb*` / `tp*` TAP interfaces.

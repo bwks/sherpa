@@ -1,4 +1,4 @@
-//! Client used by `sherpad` to communicate with `sherpa-fcmd` over its UNIX domain socket.
+//! Client used by `sherpad` to communicate with `sherpa-firecrackerd` over its UNIX domain socket.
 
 use std::path::{Path, PathBuf};
 
@@ -13,7 +13,7 @@ use crate::protocol::{
     MicroVmState, StopOutcome,
 };
 
-/// Connection handle to the host `sherpa-fcmd` daemon.
+/// Connection handle to the host `sherpa-firecrackerd` daemon.
 #[derive(Clone, Debug)]
 pub struct FirecrackerClient {
     socket_path: PathBuf,
@@ -34,7 +34,7 @@ impl FirecrackerClient {
         &self.socket_path
     }
 
-    /// Verify that `sherpa-fcmd` is reachable and return its reported version.
+    /// Verify that `sherpa-firecrackerd` is reachable and return its reported version.
     ///
     /// # Errors
     ///
@@ -43,7 +43,7 @@ impl FirecrackerClient {
     pub async fn ping(&self) -> Result<String> {
         match self.send(&DaemonRequest::Ping).await? {
             DaemonResponse::Pong { version } => Ok(version),
-            other => bail!("Unexpected response from sherpa-fcmd to Ping: {other:?}"),
+            other => bail!("Unexpected response from sherpa-firecrackerd to Ping: {other:?}"),
         }
     }
 
@@ -59,7 +59,7 @@ impl FirecrackerClient {
         };
         match self.send(&request).await? {
             DaemonResponse::Started { info } => Ok(info),
-            other => bail!("Unexpected response from sherpa-fcmd to Start: {other:?}"),
+            other => bail!("Unexpected response from sherpa-firecrackerd to Start: {other:?}"),
         }
     }
 
@@ -77,7 +77,7 @@ impl FirecrackerClient {
         };
         match self.send(&request).await? {
             DaemonResponse::Stopped { outcome } => Ok(outcome),
-            other => bail!("Unexpected response from sherpa-fcmd to Stop: {other:?}"),
+            other => bail!("Unexpected response from sherpa-firecrackerd to Stop: {other:?}"),
         }
     }
 
@@ -91,7 +91,7 @@ impl FirecrackerClient {
         let request = DaemonRequest::Destroy { id: id.to_owned() };
         match self.send(&request).await? {
             DaemonResponse::Destroyed { removed } => Ok(removed),
-            other => bail!("Unexpected response from sherpa-fcmd to Destroy: {other:?}"),
+            other => bail!("Unexpected response from sherpa-firecrackerd to Destroy: {other:?}"),
         }
     }
 
@@ -105,11 +105,11 @@ impl FirecrackerClient {
         let request = DaemonRequest::Inspect { id: id.to_owned() };
         match self.send(&request).await? {
             DaemonResponse::Inspected { info } => Ok(info),
-            other => bail!("Unexpected response from sherpa-fcmd to Inspect: {other:?}"),
+            other => bail!("Unexpected response from sherpa-firecrackerd to Inspect: {other:?}"),
         }
     }
 
-    /// List every microVM tracked by `sherpa-fcmd`.
+    /// List every microVM tracked by `sherpa-firecrackerd`.
     ///
     /// # Errors
     ///
@@ -118,7 +118,7 @@ impl FirecrackerClient {
     pub async fn list_vms(&self) -> Result<Vec<MicroVmInfo>> {
         match self.send(&DaemonRequest::List).await? {
             DaemonResponse::Listed { vms } => Ok(vms),
-            other => bail!("Unexpected response from sherpa-fcmd to List: {other:?}"),
+            other => bail!("Unexpected response from sherpa-firecrackerd to List: {other:?}"),
         }
     }
 
@@ -147,28 +147,28 @@ impl FirecrackerClient {
             }
         })?;
         let mut payload =
-            serde_json::to_vec(request).context("Failed to encode sherpa-fcmd request")?;
+            serde_json::to_vec(request).context("Failed to encode sherpa-firecrackerd request")?;
         payload.push(b'\n');
         stream
             .write_all(&payload)
             .await
-            .context("Failed to send request to sherpa-fcmd")?;
+            .context("Failed to send request to sherpa-firecrackerd")?;
         stream
             .flush()
             .await
-            .context("Failed to flush request to sherpa-fcmd")?;
+            .context("Failed to flush request to sherpa-firecrackerd")?;
 
         let mut reader = BufReader::new(stream);
         let mut line = String::new();
         let read = reader
             .read_line(&mut line)
             .await
-            .context("Failed to read response from sherpa-fcmd")?;
+            .context("Failed to read response from sherpa-firecrackerd")?;
         if read == 0 {
-            bail!("sherpa-fcmd closed the connection without replying");
+            bail!("sherpa-firecrackerd closed the connection without replying");
         }
-        let response: DaemonResponse =
-            serde_json::from_str(&line).context("Failed to decode response from sherpa-fcmd")?;
+        let response: DaemonResponse = serde_json::from_str(&line)
+            .context("Failed to decode response from sherpa-firecrackerd")?;
         if let DaemonResponse::Error { code, message } = response {
             return Err(map_daemon_error(code, message));
         }

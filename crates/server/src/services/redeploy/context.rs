@@ -459,11 +459,9 @@ async fn lease_micro_vm_kernel(
         &all_images,
         &state.config.images_dir,
     )?;
-    state
-        .firecracker
-        .ping()
-        .await
-        .context("Firecracker microVM daemon (sherpa-fcmd) is required for microVM nodes")?;
+    state.firecracker.ping().await.context(
+        "Firecracker microVM daemon (sherpa-firecrackerd) is required for microVM nodes",
+    )?;
     Ok(Some(
         lease_image(kernel.image.model_kind()?, &kernel.image.version).await,
     ))

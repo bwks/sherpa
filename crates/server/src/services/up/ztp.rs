@@ -819,7 +819,9 @@ mod tests {
             docker_conn: &Arc::new(Docker::connect_with_unix_defaults().unwrap()),
             qemu_conn: &Arc::new(qemu.connect().unwrap()),
             qemu: &qemu,
-            firecracker: &Arc::new(FirecrackerClient::new("/nonexistent/sherpa-fcmd.sock")),
+            firecracker: &Arc::new(FirecrackerClient::new(
+                "/nonexistent/sherpa-firecrackerd.sock",
+            )),
             config: &test_config(),
             sandbox_disk_locks: &SandboxDiskLocks::default(),
             progress: &ProgressSender::new(tx),

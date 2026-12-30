@@ -283,7 +283,7 @@ Cases 001 to 020 are up, 021 to 026 resume, 027 and 028 redeploy, 029 to 035 the
 
 ## `micro_vm`: a Firecracker microVM runs in a jailer sandbox
 
-**Statement:** a Firecracker microVM node provisions its own raw ext4 rootfs, resolves its guest kernel, boots inside a per-VM jailer sandbox managed by `sherpa-fcmd`, and exposes serial console and TAP networking.
+**Statement:** a Firecracker microVM node provisions its own raw ext4 rootfs, resolves its guest kernel, boots inside a per-VM jailer sandbox managed by `sherpa-firecrackerd`, and exposes serial console and TAP networking.
 **Relied on by:** the user, the host's isolation boundary. **Priority:** P2.
 
 | Case | What it shows | Level |
@@ -296,7 +296,7 @@ Cases 001 to 020 are up, 021 to 026 resume, 027 and 028 redeploy, 029 to 035 the
 | 006 | Jailer ID encoding, chroot layout paths, and `jailer` CLI arguments (`--new-pid-ns`, `--cgroup-version 2`, `--enable-pci`) are built consistently | unit |
 | 007 | The per-VM UID pool allocates distinct UIDs and reuses released UIDs | unit |
 | 008 | The PTY-to-UNIX-socket console relay forwards bytes in both directions | unit |
-| 009 | The `sherpa-fcmd` daemon serves ping, start, inspect, list, stop, and destroy requests over its UNIX socket | unit |
+| 009 | The `sherpa-firecrackerd` daemon serves ping, start, inspect, list, stop, and destroy requests over its UNIX socket | unit |
 | 010 | Kernel resolution prefers manifest `micro_vm.kernel`, then image `micro_vm.kernel`, then the default `firecracker_kernel` image, and boot args follow the same order | unit |
 | 011 | A missing `firecracker_kernel` database record or missing `vmlinux` file on disk is refused | unit |
 | 012 | Building a microVM spec assigns management, P2p, and shared bridge TAPs and persists/reloads cleanly | unit |
