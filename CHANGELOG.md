@@ -2,6 +2,28 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.9.10] - 2026-12-30
+
+### Bug Fixes
+
+- Fix keep-alive 204, jailer PID tracking, cloud-init and boot args by @bwks ([490339c](https://github.com/bwks/sherpa/commit/490339ca9fa79a1473ff6eb558f54c2948255aa1))
+
+### CI
+
+- Build and package sherpa-firecrackerd for Linux by @bwks ([cc4880a](https://github.com/bwks/sherpa/commit/cc4880ab49cba72c07496d000b316e2ca99db92d))
+
+### Features
+
+- Add Firecracker microVM node support by @bwks ([197838e](https://github.com/bwks/sherpa/commit/197838eb7ebf802dc5c4bbc7330e5136d0bad84d))
+
+### Refactor
+
+- Rename sherpa-fcmd to sherpa-firecrackerd by @bwks ([001dbfd](https://github.com/bwks/sherpa/commit/001dbfdd9c23265921a55ae2db27d68507e2c986))
+
+### Testing
+
+- Align specs, tests, file order, and update script conventions by @bwks ([a8189e5](https://github.com/bwks/sherpa/commit/a8189e54ec91e81ea5025f1f4a3b14b7871203e0))
+
 ## [0.9.9] - 2026-12-02
 
 ### Bug Fixes
