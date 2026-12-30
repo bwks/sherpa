@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.9.11] - 2026-12-30
+
+### Performance
+
+- Adaptive readiness polling, parallel disk copy, and i8042 boot args by @bwks ([3147eb3](https://github.com/bwks/sherpa/commit/3147eb366b9911dfcbda9a25526b4ad36f01ae62))
+
 ## [0.9.10] - 2026-12-30
 
 ### Bug Fixes
