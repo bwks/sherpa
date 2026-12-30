@@ -17,7 +17,7 @@ use anyhow::Result;
 
 use network::{
     NetemRemoval, NetnsVethState, NetworkError, apply_netem, attach_p2p_redirect,
-    container_veth_peer_ifindex, create_bridge, create_veth_in_netns, create_veth_pair,
+    container_veth_peer_ifindex, create_bridge, create_tap, create_veth_in_netns, create_veth_pair,
     delete_interface, disable_tx_checksum_offload, enslave_to_bridge, get_ifindex,
     list_interface_names, remove_netem, set_link_state, sync_netem,
 };
@@ -739,5 +739,31 @@ async fn veth_checksums_007_a_container_interfaces_host_end_is_found_from_its_na
             .await
             .is_err()
     );
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires root or CAP_NET_ADMIN"]
+async fn micro_vm_001_a_persistent_tap_is_created_with_alias_mtu_and_owner_and_replaces_stale_tap()
+-> Result<()> {
+    let tap = "st-mvm1";
+    cleanup_interface(tap).await;
+
+    create_tap(tap, "test-microvm-tap", 9216, Some((200_001, 200_001))).await?;
+    assert!(interface_is_up(tap), "TAP should be UP");
+    assert_eq!(interface_mtu(tap), Some(9216));
+    let info = ip_link_show(tap);
+    assert!(info.contains("test-microvm-tap"), "alias missing: {info}");
+
+    // Calling create_tap again replaces the stale TAP cleanly.
+    create_tap(tap, "test-microvm-tap-2", 9600, None).await?;
+    assert_eq!(interface_mtu(tap), Some(9600));
+    let info = ip_link_show(tap);
+    assert!(
+        info.contains("test-microvm-tap-2"),
+        "updated alias missing: {info}"
+    );
+
+    delete_interface(tap).await?;
     Ok(())
 }

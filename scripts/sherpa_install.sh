@@ -817,6 +817,11 @@ install_binaries() {
         systemctl stop sherpad
     fi
 
+    if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet sherpa-firecrackerd 2>/dev/null; then
+        print_info "Stopping sherpa-firecrackerd service before updating binaries..."
+        systemctl stop sherpa-firecrackerd
+    fi
+
     # Kill any remaining sherpad process not managed by systemd
     if pgrep -x sherpad >/dev/null 2>&1; then
         print_info "Stopping running sherpad process..."

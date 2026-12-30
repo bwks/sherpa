@@ -108,6 +108,24 @@ pub struct JailerRuntime {
     chroot_base_dir: PathBuf,
 }
 
+struct ManagedVm {
+    spec: MicroVmSpec,
+    state: MicroVmState,
+    running: Option<RunningVm>,
+}
+
+struct DaemonInner {
+    vms: HashMap<String, ManagedVm>,
+    uids: UidPool,
+}
+
+/// Core daemon state serving `sherpad` requests over a UNIX socket.
+pub struct Daemon<R: RuntimeBackend> {
+    config: DaemonConfig,
+    runtime: Arc<R>,
+    inner: Arc<Mutex<DaemonInner>>,
+}
+
 impl JailerRuntime {
     /// Create a production jailer runtime from `config`.
     #[must_use]
@@ -443,12 +461,6 @@ async fn configure_and_start_firecracker(api: &FirecrackerApi, spec: &MicroVmSpe
     api.put_action("InstanceStart").await
 }
 
-struct ManagedVm {
-    spec: MicroVmSpec,
-    state: MicroVmState,
-    running: Option<RunningVm>,
-}
-
 impl ManagedVm {
     fn info(&self) -> MicroVmInfo {
         MicroVmInfo {
@@ -465,24 +477,13 @@ impl ManagedVm {
     }
 }
 
-struct DaemonInner {
-    vms: HashMap<String, ManagedVm>,
-    uids: UidPool,
-}
-
-/// Core daemon state serving `sherpad` requests over a UNIX socket.
-pub struct Daemon<R: RuntimeBackend> {
-    config: DaemonConfig,
-    runtime: Arc<R>,
-    inner: Arc<Mutex<DaemonInner>>,
-}
-
 impl<R: RuntimeBackend> Daemon<R> {
     /// Create a daemon instance and load any persisted stopped microVM specs from `state_dir`.
     ///
     /// # Errors
     ///
     /// Fails when `state_dir` cannot be created or read.
+    #[instrument(level = "debug", skip(runtime), fields(state_dir = %config.state_dir.display()))]
     pub fn new(config: DaemonConfig, runtime: R) -> Result<Self> {
         fs::create_dir_all(&config.state_dir).with_context(|| {
             format!("Failed to create state dir {}", config.state_dir.display())
@@ -939,5 +940,191 @@ mod tests {
 
         let _ = stop_tx.send(());
         server.await.unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn micro_vm_015_daemon_refuses_duplicate_start_with_already_exists() {
+        let dir = tempdir().unwrap();
+        let config = DaemonConfig {
+            socket_path: dir.path().join("firecrackerd.sock"),
+            socket_group: None,
+            state_dir: dir.path().join("state"),
+            ..DaemonConfig::default()
+        };
+        let daemon = Daemon::new(
+            config,
+            FakeRuntime {
+                alive: Arc::new(AtomicBool::new(false)),
+                graceful_shutdown: true,
+            },
+        )
+        .unwrap();
+        let spec = test_spec(dir.path());
+        assert!(matches!(
+            daemon
+                .handle_request(DaemonRequest::Start {
+                    spec: Box::new(spec.clone()),
+                })
+                .await,
+            DaemonResponse::Started { .. }
+        ));
+        assert!(matches!(
+            daemon
+                .handle_request(DaemonRequest::Start {
+                    spec: Box::new(spec),
+                })
+                .await,
+            DaemonResponse::Error {
+                code: ErrorCode::AlreadyExists,
+                ..
+            }
+        ));
+    }
+
+    #[tokio::test]
+    async fn micro_vm_016_daemon_force_kills_micro_vm_after_shutdown_timeout() {
+        let dir = tempdir().unwrap();
+        let config = DaemonConfig {
+            socket_path: dir.path().join("firecrackerd.sock"),
+            socket_group: None,
+            state_dir: dir.path().join("state"),
+            ..DaemonConfig::default()
+        };
+        let daemon = Daemon::new(
+            config,
+            FakeRuntime {
+                alive: Arc::new(AtomicBool::new(false)),
+                graceful_shutdown: false,
+            },
+        )
+        .unwrap();
+        daemon
+            .handle_request(DaemonRequest::Start {
+                spec: Box::new(test_spec(dir.path())),
+            })
+            .await;
+
+        let response = daemon
+            .handle_request(DaemonRequest::Stop {
+                id: "agent1-abcd1234".to_owned(),
+                timeout_secs: 0,
+                force: false,
+            })
+            .await;
+        assert_eq!(
+            response,
+            DaemonResponse::Stopped {
+                outcome: StopOutcome::ForcedAfterTimeout,
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn micro_vm_017_daemon_reports_unexpectedly_exited_micro_vm_as_crashed_and_releases_uid()
+    {
+        let dir = tempdir().unwrap();
+        let alive = Arc::new(AtomicBool::new(false));
+        let config = DaemonConfig {
+            socket_path: dir.path().join("firecrackerd.sock"),
+            socket_group: None,
+            state_dir: dir.path().join("state"),
+            uid_span: 1,
+            ..DaemonConfig::default()
+        };
+        let daemon = Daemon::new(
+            config,
+            FakeRuntime {
+                alive: Arc::clone(&alive),
+                graceful_shutdown: true,
+            },
+        )
+        .unwrap();
+        daemon
+            .handle_request(DaemonRequest::Start {
+                spec: Box::new(test_spec(dir.path())),
+            })
+            .await;
+        alive.store(false, Ordering::SeqCst);
+
+        let inspected = daemon
+            .handle_request(DaemonRequest::Inspect {
+                id: "agent1-abcd1234".to_owned(),
+            })
+            .await;
+        assert!(matches!(
+            inspected,
+            DaemonResponse::Inspected {
+                info: Some(MicroVmInfo {
+                    state: MicroVmState::Crashed,
+                    uid: None,
+                    ..
+                }),
+            }
+        ));
+        // The released UID slot can immediately be allocated to a new start.
+        let restarted = daemon
+            .handle_request(DaemonRequest::Start {
+                spec: Box::new(test_spec(dir.path())),
+            })
+            .await;
+        assert!(matches!(
+            restarted,
+            DaemonResponse::Started {
+                info: MicroVmInfo {
+                    state: MicroVmState::Running,
+                    uid: Some(DEFAULT_UID_BASE),
+                    ..
+                },
+            }
+        ));
+    }
+
+    #[tokio::test]
+    async fn micro_vm_018_daemon_reloads_persisted_specs_as_stopped_on_restart() {
+        let dir = tempdir().unwrap();
+        let state_dir = dir.path().join("state");
+        let make_config = || DaemonConfig {
+            socket_path: dir.path().join("firecrackerd.sock"),
+            socket_group: None,
+            state_dir: state_dir.clone(),
+            ..DaemonConfig::default()
+        };
+        let first = Daemon::new(
+            make_config(),
+            FakeRuntime {
+                alive: Arc::new(AtomicBool::new(false)),
+                graceful_shutdown: true,
+            },
+        )
+        .unwrap();
+        first
+            .handle_request(DaemonRequest::Start {
+                spec: Box::new(test_spec(dir.path())),
+            })
+            .await;
+        drop(first);
+
+        let reloaded = Daemon::new(
+            make_config(),
+            FakeRuntime {
+                alive: Arc::new(AtomicBool::new(false)),
+                graceful_shutdown: true,
+            },
+        )
+        .unwrap();
+        let inspected = reloaded
+            .handle_request(DaemonRequest::Inspect {
+                id: "agent1-abcd1234".to_owned(),
+            })
+            .await;
+        assert!(matches!(
+            inspected,
+            DaemonResponse::Inspected {
+                info: Some(MicroVmInfo {
+                    state: MicroVmState::Stopped,
+                    ..
+                }),
+            }
+        ));
     }
 }

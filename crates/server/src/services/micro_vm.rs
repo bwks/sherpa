@@ -694,7 +694,7 @@ mod tests {
     }
 
     #[test]
-    fn micro_vm_012_spec_build_and_persist_round_trip() {
+    fn micro_vm_012_spec_build_assigns_management_p2p_and_bridge_taps() {
         let dir = tempdir().unwrap();
         let lab_dir = dir.path().join("lab1");
         fs::create_dir_all(&lab_dir).unwrap();
@@ -789,11 +789,52 @@ mod tests {
             provision.spec.interfaces[2].bridge.as_deref(),
             Some("brs0-abcd1234")
         );
+    }
 
-        save_spec(&lab_dir, "agent1", &provision.spec).unwrap();
-        let loaded = load_spec(&lab_dir, "agent1").unwrap();
-        assert_eq!(loaded, provision.spec);
+    #[test]
+    fn micro_vm_019_persisted_spec_saves_reloads_and_removes_cleanly() {
+        let dir = tempdir().unwrap();
+        let lab_dir = dir.path().join("lab");
+        let spec = MicroVmSpec {
+            id: "agent1-abcd1234".to_owned(),
+            lab_id: "abcd1234".to_owned(),
+            node_name: "agent1".to_owned(),
+            vcpu_count: 2,
+            mem_size_mib: 1024,
+            kernel_path: dir.path().join("vmlinux"),
+            boot_args: MICRO_VM_DEFAULT_BOOT_ARGS.to_owned(),
+            rootfs_path: dir.path().join("agent1-abcd1234-rootfs.ext4"),
+            config_iso_path: None,
+            console_socket: dir.path().join("1.serial"),
+            console_group: Some(CONSOLE_GROUP.to_owned()),
+            interfaces: Vec::new(),
+        };
+
+        save_spec(&lab_dir, "agent1", &spec).unwrap();
+        assert_eq!(load_spec(&lab_dir, "agent1").unwrap(), spec);
         remove_spec(&lab_dir, "agent1").unwrap();
         assert!(load_spec(&lab_dir, "agent1").is_err());
+        // Removing an already-missing spec succeeds.
+        remove_spec(&lab_dir, "agent1").unwrap();
+    }
+
+    #[tokio::test]
+    async fn micro_vm_021_destroy_skips_when_daemon_unreachable_without_disks_and_reports_error_with_disks()
+     {
+        let dir = tempdir().unwrap();
+        let client = FirecrackerClient::new(dir.path().join("missing.sock"));
+
+        let mut summary = DestroySummary::default();
+        let mut errors = Vec::new();
+        destroy_lab_micro_vms(&client, dir.path(), "abcd1234", &mut summary, &mut errors).await;
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(summary.vms_destroyed, Vec::<String>::new());
+
+        let disk = node_rootfs_path(dir.path(), "agent1", "abcd1234");
+        fs::write(&disk, b"rootfs").unwrap();
+        destroy_lab_micro_vms(&client, dir.path(), "abcd1234", &mut summary, &mut errors).await;
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].resource_type, "micro_vm");
+        assert!(disk.exists(), "disk kept when daemon could not be reached");
     }
 }

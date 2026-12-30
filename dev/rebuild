@@ -55,8 +55,8 @@ if ! grep -q '^RuntimeDirectory=' /etc/systemd/system/sherpad.service \
         | sudo tee /etc/systemd/system/sherpad.service.d/runtime-directory.conf >/dev/null
     sudo systemctl daemon-reload
 fi
-sudo install -d -m 775 -o sherpa -g sherpa /opt/sherpa/firecracker /opt/sherpa/firecracker/disks
-sudo install -d -m 700 -o root -g root /opt/sherpa/firecracker/state /opt/sherpa/jailer
+sudo install -d -m 755 -o root -g root /opt/sherpa/firecracker /opt/sherpa/firecracker/state /opt/sherpa/jailer
+sudo install -d -m 750 -o sherpa -g sherpa /opt/sherpa/firecracker/disks
 if [ ! -f /etc/systemd/system/sherpa-firecrackerd.service ]; then
     echo "Installing sherpa-firecrackerd systemd service..."
     sudo tee /etc/systemd/system/sherpa-firecrackerd.service >/dev/null <<'UNIT'

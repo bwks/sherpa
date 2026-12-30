@@ -7896,4 +7896,31 @@ echo "$*" >> '{}'
             "/images/nanos_unikernel/unikernel/0.1/disk.qcow2"
         );
     }
+
+    #[test]
+    fn micro_vm_020_ubuntu_micro_vm_cloud_init_ztp_builds_nocloud_seed_iso() {
+        let lab = ZtpLab::new();
+        let model_kind =
+            ModelKind::new(data::NodeModel::UbuntuLinux, Some(data::NodeKind::MicroVm)).unwrap();
+        let mut node = topology::NodeExpanded {
+            name: "agent1".to_owned(),
+            model_kind,
+            ..Default::default()
+        };
+        let image = model_kind.node_config();
+        let result = generate_micro_vm_ztp(
+            &mut node,
+            &image,
+            &lab.lab(),
+            Ipv4Addr::new(172, 31, 1, 21),
+            Some("52:54:00:aa:bb:cc"),
+            None,
+        )
+        .unwrap();
+        let iso = result
+            .staged_seed_iso
+            .expect("cloud-init microVM should build a seed ISO");
+        assert!(iso.exists(), "seed ISO missing at {}", iso.display());
+        assert_eq!(result.mac_address, "52:54:00:aa:bb:cc");
+    }
 }

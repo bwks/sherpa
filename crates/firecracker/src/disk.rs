@@ -21,6 +21,19 @@ pub const ROOTFS_DISK_SUFFIX: &str = "-rootfs.ext4";
 /// File name suffix for per-node Firecracker cloud-init seed ISOs in the disks directory.
 pub const SEED_ISO_SUFFIX: &str = "-seed.iso";
 
+struct PartialGuard {
+    path: PathBuf,
+    armed: bool,
+}
+
+impl Drop for PartialGuard {
+    fn drop(&mut self) {
+        if self.armed {
+            let _ = fs::remove_file(&self.path);
+        }
+    }
+}
+
 /// Provision a per-node writable raw rootfs disk at `dst` from base image `src`.
 ///
 /// Creation is exclusive: an existing file at `dst` is never overwritten. The copy is staged
@@ -180,19 +193,6 @@ fn partial_path(dst: &Path) -> PathBuf {
     let mut partial = dst.as_os_str().to_owned();
     partial.push(PARTIAL_SUFFIX);
     PathBuf::from(partial)
-}
-
-struct PartialGuard {
-    path: PathBuf,
-    armed: bool,
-}
-
-impl Drop for PartialGuard {
-    fn drop(&mut self) {
-        if self.armed {
-            let _ = fs::remove_file(&self.path);
-        }
-    }
 }
 
 fn copy_sparse_or_reflink(src: &Path, dst: &Path) -> Result<()> {

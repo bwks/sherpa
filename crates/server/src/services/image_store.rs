@@ -434,6 +434,14 @@ mod tests {
                 "/images/generic/unikernel/1.0",
             ),
             (
+                paths.version_dir(NodeModel::UbuntuLinux, ImageKind::MicroVm, "26.04"),
+                "/images/ubuntu_linux/micro_vm/26.04",
+            ),
+            (
+                paths.version_dir(NodeModel::FirecrackerKernel, ImageKind::MicroVm, "6.18.71"),
+                "/images/firecracker_kernel/micro_vm/6.18.71",
+            ),
+            (
                 paths.version_dir(NodeModel::AristaEos, ImageKind::Sandbox, "4.35.0F"),
                 "/images/arista_eos/sandbox/4.35.0F",
             ),

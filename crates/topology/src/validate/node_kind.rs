@@ -543,4 +543,88 @@ kind = "{kind}""#
             );
         }
     }
+
+    #[test]
+    fn node_kind_011_a_firecracker_kernel_node_is_refused() {
+        let node = manifest_node(
+            r#"name = "kern1"
+model = "firecracker_kernel""#,
+        );
+        let error = check_node_model_kind(&node).unwrap_err();
+        assert_eq!(
+            error.downcast_ref::<TopologyError>(),
+            Some(&TopologyError::KernelBaseModel {
+                node: "kern1".to_owned(),
+            })
+        );
+    }
+
+    #[test]
+    fn node_settings_022_a_micro_vm_refuses_vm_only_settings_and_accepts_micro_vm_and_cloud_init_settings()
+     {
+        let valid = manifest_node(
+            r#"name = "agent1"
+model = "ubuntu_linux"
+kind = "micro_vm"
+memory = 512
+startup_scripts = ["boot.sh"]
+[nodes.cpu]
+count = 2
+[nodes.boot_disk]
+size = 4
+[nodes.micro_vm]
+kernel = "6.18.71"
+boot_args = "console=ttyS0 reboot=k panic=1"
+[[nodes.text_files]]
+src = "motd"
+dst = "/etc/motd"
+user = "root"
+group = "root"
+permissions = 644"#,
+        );
+        let expanded = NodeExpanded::new(1, &valid).unwrap();
+        check_node_kind_settings(&expanded).unwrap();
+        let image = expanded.model_kind.node_config();
+        check_node_file_settings(&valid, &image).unwrap();
+
+        for (label, extra, expected_key) in [
+            (
+                "cpu.pinning",
+                "[nodes.cpu]\ncount = 1\npinning = [0]",
+                "cpu.pinning",
+            ),
+            ("numa", "[nodes.numa]\nnode = 0", "numa.node"),
+            (
+                "boot_disk.clone_method",
+                r#"[nodes.boot_disk]
+clone_method = "copy""#,
+                "boot_disk.clone_method",
+            ),
+            (
+                "vm",
+                r#"[nodes.vm]
+watchdog = "reset""#,
+                "vm",
+            ),
+        ] {
+            let refused = manifest_node(&format!(
+                r#"name = "agent1"
+model = "ubuntu_linux"
+kind = "micro_vm"
+{extra}"#
+            ));
+            let expanded = NodeExpanded::new(1, &refused).unwrap();
+            assert_eq!(
+                error(&expanded),
+                TopologyError::SettingNotForKind {
+                    node: "agent1".to_owned(),
+                    key: expected_key.to_owned(),
+                    kind: NodeKind::MicroVm,
+                    model: NodeModel::UbuntuLinux,
+                    other: Some(NodeKind::VirtualMachine),
+                },
+                "{label}"
+            );
+        }
+    }
 }

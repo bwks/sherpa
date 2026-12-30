@@ -35,6 +35,14 @@ pub struct JailLayout {
     pub host_config_iso: PathBuf,
 }
 
+/// Pool of unprivileged UIDs/GIDs assigned exclusively to running microVMs.
+#[derive(Debug)]
+pub struct UidPool {
+    base: u32,
+    span: u32,
+    used: HashSet<u32>,
+}
+
 impl JailLayout {
     /// Compute the chroot paths that `jailer` creates under `chroot_base` for `exec_file` and
     /// Sherpa VM identifier `vm_id`.
@@ -138,14 +146,6 @@ pub fn jailer_args(layout: &JailLayout, exec_file: &Path, uid: u32, gid: u32) ->
     ]
 }
 
-/// Pool of unprivileged UIDs/GIDs assigned exclusively to running microVMs.
-#[derive(Debug)]
-pub struct UidPool {
-    base: u32,
-    span: u32,
-    used: HashSet<u32>,
-}
-
 impl UidPool {
     /// Create a pool spanning `base..base + span`.
     #[must_use]
@@ -192,7 +192,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn micro_vm_006_encodes_ids_and_builds_chroot_layout_and_args() {
+    fn micro_vm_006_encodes_jailer_ids_and_rejects_invalid_ones() {
         assert_eq!(
             encode_jailer_id("agent1-abcd1234").unwrap(),
             "agent1-abcd1234"
@@ -204,7 +204,10 @@ mod tests {
         assert!(encode_jailer_id("").is_err());
         assert!(encode_jailer_id("bad/id").is_err());
         assert!(encode_jailer_id(&"a".repeat(65)).is_err());
+    }
 
+    #[test]
+    fn micro_vm_013_builds_jailer_chroot_layout_and_cli_arguments() {
         let layout = JailLayout::new(
             Path::new("/opt/sherpa/jailer"),
             Path::new("/usr/local/bin/firecracker"),
@@ -227,6 +230,7 @@ mod tests {
             200_001,
         );
         assert!(args.contains(&"--new-pid-ns".to_owned()));
+        assert!(args.contains(&"--cgroup-version".to_owned()));
         assert!(args.contains(&"--enable-pci".to_owned()));
         assert!(args.contains(&"/run/firecracker.socket".to_owned()));
     }

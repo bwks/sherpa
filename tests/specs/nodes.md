@@ -288,15 +288,30 @@ Cases 001 to 020 are up, 021 to 026 resume, 027 and 028 redeploy, 029 to 035 the
 
 | Case | What it shows | Level |
 |---|---|---|
-| 001 | Persistent TAP creation arguments pass `vnet_hdr` and optional owner UID/GID | unit |
-| 002 | The Firecracker API client configures boot source, drives, network interfaces, machine config, instance start, and reads instance info over a UNIX socket | unit |
+| 001 | A persistent TAP is created with alias, MTU and optional owner, and replaces a stale TAP | integration |
+| 002 | The Firecracker API client configures machine config, boot source, drives, network interfaces and `InstanceStart` over a keep-alive UNIX socket without hanging on bodyless `204` responses, and queries instance info | unit |
 | 003 | Rootfs provisioning copies exclusively with mode `0600` and refuses to overwrite an existing disk | unit |
 | 004 | Rootfs resizing extends sparsely to the requested GiB and refuses to shrink below current size | unit |
 | 005 | Lab disk matching selects only the exact lab ID and never prefixes of another lab ID | unit |
-| 006 | Jailer ID encoding, chroot layout paths, and `jailer` CLI arguments (`--new-pid-ns`, `--cgroup-version 2`, `--enable-pci`) are built consistently | unit |
-| 007 | The per-VM UID pool allocates distinct UIDs and reuses released UIDs | unit |
-| 008 | The PTY-to-UNIX-socket console relay forwards bytes in both directions | unit |
-| 009 | The `sherpa-firecrackerd` daemon serves ping, start, inspect, list, stop, and destroy requests over its UNIX socket | unit |
+| 006 | Jailer ID encoding keeps plain IDs, reversibly encodes underscores, and rejects empty, illegal-character or overlong IDs | unit |
+| 007 | The per-VM UID pool allocates distinct UIDs, rejects exhaustion, and reuses released UIDs | unit |
+| 008 | The PTY-to-UNIX-socket console relay forwards bytes in both directions and removes its socket on stop | unit |
+| 009 | `sherpa-firecrackerd` serves ping, start, inspect, list, memory accounting, graceful stop and destroy over its UNIX socket | unit |
 | 010 | Kernel resolution prefers manifest `micro_vm.kernel`, then image `micro_vm.kernel`, then the default `firecracker_kernel` image, and boot args follow the same order | unit |
 | 011 | A missing `firecracker_kernel` database record or missing `vmlinux` file on disk is refused | unit |
-| 012 | Building a microVM spec assigns management, P2p, and shared bridge TAPs and persists/reloads cleanly | unit |
+| 012 | Building a microVM spec assigns management, P2p and shared bridge TAPs and skips disabled interfaces | unit |
+| 013 | Jailer chroot layout paths and CLI arguments include `--new-pid-ns`, `--cgroup-version 2`, `--enable-pci` and `/run/firecracker.socket` | unit |
+| 014 | A non-2xx Firecracker API response returns `FirecrackerError::ApiError` carrying method, path, status and body | unit |
+| 015 | `sherpa-firecrackerd` refuses a duplicate start for a running microVM with `AlreadyExists` | unit |
+| 016 | `sherpa-firecrackerd` force-kills a microVM that does not exit within the graceful shutdown timeout and reports `ForcedAfterTimeout` | unit |
+| 017 | `sherpa-firecrackerd` reports an unexpectedly exited microVM as `Crashed`, cleans it up and releases its UID | unit |
+| 018 | Persisted microVM specs in `state_dir` reload as `Stopped` when `sherpa-firecrackerd` restarts | unit |
+| 019 | A microVM's persisted lab spec saves, reloads and removes cleanly, and removing a missing spec succeeds | unit |
+| 020 | Cloud-init ZTP for an `ubuntu_linux` microVM builds a `NoCloud` seed ISO without requiring VM-only settings | unit |
+| 021 | `destroy_lab_micro_vms` skips cleanly when `sherpa-firecrackerd` is unreachable and no lab disks exist, and reports an error when lab disks are present | unit |
+| 022 | MicroVM P2p link ends treat carrier state read and write as a no-op | unit |
+| 023 | A lab of `ubuntu_linux` microVMs comes up with cloud-init SSH access and internet egress (no test yet) | e2e |
+| 024 | A P2p link between two microVMs passes traffic both ways (no test yet) | e2e |
+| 025 | `sherpa console` reaches a microVM's serial login prompt over WebSocket (no test yet) | e2e |
+| 026 | `sherpa down` shuts a microVM down cleanly via `SendCtrlAltDel`, `sherpa resume` brings it back with its disk and P2p link, and `sherpa redeploy` replaces its disk and config (no test yet) | e2e |
+| 027 | A restart of `sherpad` leaves running microVMs up and reachable, and `sherpa destroy` leaves no Firecracker process, TAP, chroot, disk or state file (no test yet) | e2e |

@@ -74,9 +74,12 @@ FORCE=false
 SHERPA_ARTIFACT_DIR="${SHERPA_ARTIFACT_DIR:-}"
 # What the update has done so far, so that finish_update can undo it on a failure.
 SHERPAD_STOPPED=false
+FIRECRACKERD_STOPPED=false
+FIRECRACKERD_UNIT_INSTALLED=false
 BINARIES_REPLACED=false
 DOWNLOAD_DIR=""
 DB_BACKUP_DIR=""
+SYSTEMD_UNIT_DIR="/etc/systemd/system"
 # The binaries downloaded and extracted into DOWNLOAD_DIR, to install.
 DOWNLOADED_BINARIES=()
 # The installed binaries moved to <name>.previous; finish_update moves only these back.
@@ -299,6 +302,46 @@ stop_sherpad() {
     print_success "sherpad stopped"
 }
 
+# True when $1 is in DOWNLOADED_BINARIES.
+binary_was_downloaded() {
+    local name="$1" binary
+    for binary in "${DOWNLOADED_BINARIES[@]}"; do
+        if [ "${binary}" = "${name}" ]; then
+            return 0
+        fi
+    done
+    return 1
+}
+
+# Stop sherpa-firecrackerd before replacing its binary, only when a new binary was downloaded
+# and the service is active.
+stop_firecrackerd() {
+    binary_was_downloaded sherpa-firecrackerd || return 0
+    if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet sherpa-firecrackerd 2>/dev/null; then
+        print_info "Stopping sherpa-firecrackerd service..."
+        systemctl stop sherpa-firecrackerd
+        FIRECRACKERD_STOPPED=true
+        print_success "sherpa-firecrackerd stopped"
+    fi
+}
+
+# Restart sherpa-firecrackerd when it was stopped for an update, when a new binary was downloaded
+# and the service is enabled, or when its unit was just installed.
+start_firecrackerd() {
+    [ -x "${SHERPA_BIN_DIR}/sherpa-firecrackerd" ] || return 0
+    command -v systemctl >/dev/null 2>&1 || return 0
+    if [ "${FIRECRACKERD_STOPPED}" = true ] || [ "${FIRECRACKERD_UNIT_INSTALLED}" = true ] ||
+        (binary_was_downloaded sherpa-firecrackerd && systemctl is-enabled --quiet sherpa-firecrackerd 2>/dev/null); then
+        print_info "Starting sherpa-firecrackerd..."
+        if systemctl restart sherpa-firecrackerd; then
+            FIRECRACKERD_STOPPED=false
+            print_success "sherpa-firecrackerd service started"
+        else
+            print_warning "sherpa-firecrackerd service failed to start — check: journalctl -u sherpa-firecrackerd --no-pager -n 20"
+        fi
+    fi
+}
+
 # Start sherpad, and fail unless it stays running for SHERPAD_START_CHECK_SECONDS without systemd
 # restarting it: a release that cannot migrate the database exits at once, and systemd starts it
 # again and again.
@@ -509,6 +552,9 @@ finish_update() {
             print_info "The release that was installed is running again"
         else
             print_error "The release that was installed did not start either"
+        fi
+        if [ "${FIRECRACKERD_STOPPED}" = true ]; then
+            start_firecrackerd
         fi
         [ -z "${DB_BACKUP_DIR}" ] || print_info "Backup of the database and its key: ${DB_BACKUP_DIR}"
     fi
@@ -968,6 +1014,53 @@ UNIT
     print_success "sherpad service uses /run/sherpa"
 }
 
+# Install and enable the sherpa-firecrackerd systemd unit when the binary is installed and the
+# unit is not there yet (such as after updating from a release without microVM support).
+ensure_firecrackerd_service() {
+    local unit="${SYSTEMD_UNIT_DIR}/sherpa-firecrackerd.service"
+
+    [ -x "${SHERPA_BIN_DIR}/sherpa-firecrackerd" ] || return 0
+    command -v systemctl >/dev/null 2>&1 || return 0
+    if [ -f "${unit}" ]; then
+        return 0
+    fi
+
+    print_info "Installing sherpa-firecrackerd systemd service file..."
+    cat > "${unit}" << 'UNIT'
+[Unit]
+Description=Sherpa Firecracker MicroVM Daemon
+Documentation=https://github.com/bwks/sherpa
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/opt/sherpa/bin/sherpa-firecrackerd
+
+[Service]
+Type=simple
+User=root
+Group=root
+RuntimeDirectory=sherpa-firecrackerd
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+ExecStart=/opt/sherpa/bin/sherpa-firecrackerd \
+    --socket /run/sherpa-firecrackerd/firecrackerd.sock \
+    --socket-group sherpa \
+    --chroot-base-dir /opt/sherpa/jailer \
+    --state-dir /opt/sherpa/firecracker/state
+Restart=on-failure
+RestartSec=5
+LimitNOFILE=65536
+TasksMax=4096
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+    chmod 644 "${unit}"
+    systemctl daemon-reload
+    systemctl enable sherpa-firecrackerd.service
+    FIRECRACKERD_UNIT_INSTALLED=true
+    print_success "Service file installed and enabled: ${unit}"
+}
+
 ################################################################################
 # Server SSH Key
 ################################################################################
@@ -1161,6 +1254,11 @@ main() {
                 break
             fi
         done
+        if [ "$needs_update" = false ] &&
+            { [ -e "${SHERPA_BIN_DIR}/sherpa-firecrackerd" ] || [ -L "${SHERPA_BIN_DIR}/sherpa-firecrackerd" ]; } &&
+            check_binary_needs_update sherpa-firecrackerd; then
+            needs_update=true
+        fi
     fi
 
     if [ "$needs_update" = false ]; then
@@ -1168,6 +1266,7 @@ main() {
         pull_sherpa_router_image
         ensure_symlinks
         secure_config_files
+        ensure_firecrackerd_service
         print_info "Router image: ${SHERPA_ROUTER_REPO}@${SHERPA_ROUTER_DIGEST}"
         print_success "All binaries already at ${SHERPA_VERSION} — nothing to do"
         exit 0
@@ -1185,11 +1284,14 @@ main() {
     # the install.
     download_binaries
     stop_sherpad
+    stop_firecrackerd
     backup_database
     install_binaries
     ensure_symlinks
     secure_config_files
     ensure_runtime_directory
+    ensure_firecrackerd_service
+    start_firecrackerd
     start_sherpad
     rm -f "${SHERPA_BIN_DIR}/sherpad.previous" "${SHERPA_BIN_DIR}/sherpa.previous" "${SHERPA_BIN_DIR}/sherpa-firecrackerd.previous"
     remove_server_ssh_key

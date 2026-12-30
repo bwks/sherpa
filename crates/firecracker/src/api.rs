@@ -292,11 +292,37 @@ fn parse_status_code(status_line: &str) -> Result<u16> {
 #[cfg(test)]
 mod tests {
     use std::sync::{Arc, Mutex};
+    use std::time::Duration;
 
     use tempfile::tempdir;
     use tokio::net::UnixListener;
+    use tokio::time::timeout;
 
     use super::*;
+
+    async fn read_request_line(stream: &mut UnixStream) -> String {
+        let mut reader = BufReader::new(stream);
+        let mut request_line = String::new();
+        reader.read_line(&mut request_line).await.unwrap();
+        let mut len = 0usize;
+        loop {
+            let mut header = String::new();
+            reader.read_line(&mut header).await.unwrap();
+            if header == "\r\n" || header.is_empty() {
+                break;
+            }
+            if let Some((k, v)) = header.split_once(':')
+                && k.trim().eq_ignore_ascii_case("content-length")
+            {
+                len = v.trim().parse().unwrap();
+            }
+        }
+        let mut body = vec![0u8; len];
+        if len > 0 {
+            reader.read_exact(&mut body).await.unwrap();
+        }
+        request_line.trim().to_owned()
+    }
 
     #[tokio::test]
     async fn micro_vm_002_configures_and_queries_firecracker_over_unix_socket() {
@@ -307,35 +333,13 @@ mod tests {
         let recorded_clone = Arc::clone(&recorded);
 
         let server = tokio::spawn(async move {
-            for _ in 0..3 {
+            for _ in 0..6 {
                 let (mut stream, _) = listener.accept().await.unwrap();
-                let mut reader = BufReader::new(&mut stream);
-                let mut request_line = String::new();
-                reader.read_line(&mut request_line).await.unwrap();
-                let mut len = 0usize;
-                loop {
-                    let mut header = String::new();
-                    reader.read_line(&mut header).await.unwrap();
-                    if header == "\r\n" || header.is_empty() {
-                        break;
-                    }
-                    if let Some((k, v)) = header.split_once(':')
-                        && k.trim().eq_ignore_ascii_case("content-length")
-                    {
-                        len = v.trim().parse().unwrap();
-                    }
-                }
-                let mut body = vec![0u8; len];
-                if len > 0 {
-                    reader.read_exact(&mut body).await.unwrap();
-                }
-                recorded_clone
-                    .lock()
-                    .unwrap()
-                    .push(request_line.trim().to_owned());
+                let request_line = read_request_line(&mut stream).await;
+                recorded_clone.lock().unwrap().push(request_line.clone());
 
                 let reply = if request_line.starts_with("GET / ") {
-                    let json = r#"{"id":"vm1","state":"Running","vmm_version":"1.16.0"}"#;
+                    let json = r#"{"id":"vm1","state":"Running","vmm_version":"1.19.0"}"#;
                     format!(
                         "HTTP/1.1 200 \r\nServer: Firecracker API\r\nConnection: keep-alive\r\nContent-Length: {}\r\n\r\n{json}",
                         json.len()
@@ -352,26 +356,92 @@ mod tests {
         });
 
         let api = FirecrackerApi::new(&socket_path);
-        api.put_machine_config(&MachineConfig {
-            vcpu_count: 2,
-            mem_size_mib: 512,
-            smt: false,
+        timeout(Duration::from_secs(2), async {
+            api.put_machine_config(&MachineConfig {
+                vcpu_count: 2,
+                mem_size_mib: 512,
+                smt: false,
+            })
+            .await
+            .unwrap();
+            api.put_boot_source(&BootSource {
+                kernel_image_path: "/vmlinux".to_owned(),
+                boot_args: "console=ttyS0 reboot=k panic=1".to_owned(),
+            })
+            .await
+            .unwrap();
+            api.put_drive(&Drive {
+                drive_id: "rootfs".to_owned(),
+                path_on_host: "/rootfs.ext4".to_owned(),
+                is_root_device: true,
+                is_read_only: false,
+            })
+            .await
+            .unwrap();
+            api.put_network_interface(&NetworkInterface {
+                iface_id: "eth0".to_owned(),
+                host_dev_name: "mvm1-abcd1234".to_owned(),
+                guest_mac: "52:54:00:aa:bb:cc".to_owned(),
+            })
+            .await
+            .unwrap();
+            api.put_action("InstanceStart").await.unwrap();
+            let info = api.get_instance_info().await.unwrap();
+            assert_eq!(info.id, "vm1");
+            assert_eq!(info.state, "Running");
         })
         .await
         .unwrap();
-        api.put_action("InstanceStart").await.unwrap();
-        let info = api.get_instance_info().await.unwrap();
         server.await.unwrap();
 
-        assert_eq!(info.id, "vm1");
-        assert_eq!(info.state, "Running");
         assert_eq!(
             *recorded.lock().unwrap(),
             vec![
                 "PUT /machine-config HTTP/1.1",
+                "PUT /boot-source HTTP/1.1",
+                "PUT /drives/rootfs HTTP/1.1",
+                "PUT /network-interfaces/eth0 HTTP/1.1",
                 "PUT /actions HTTP/1.1",
                 "GET / HTTP/1.1",
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn micro_vm_014_non_2xx_firecracker_api_response_returns_api_error() {
+        let dir = tempdir().unwrap();
+        let socket_path = dir.path().join("firecracker.sock");
+        let listener = UnixListener::bind(&socket_path).unwrap();
+
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let _ = read_request_line(&mut stream).await;
+            let body = r#"{"fault_message":"Invalid kernel path"}"#;
+            let reply = format!(
+                "HTTP/1.1 400 Bad Request\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(reply.as_bytes()).await.unwrap();
+        });
+
+        let api = FirecrackerApi::new(&socket_path);
+        let err = api
+            .put_boot_source(&BootSource {
+                kernel_image_path: "/missing".to_owned(),
+                boot_args: String::new(),
+            })
+            .await
+            .unwrap_err();
+        server.await.unwrap();
+
+        assert!(matches!(
+            err.downcast_ref::<FirecrackerError>(),
+            Some(FirecrackerError::ApiError {
+                method: "PUT",
+                path,
+                status: 400,
+                body,
+            }) if path == "/boot-source" && body.contains("Invalid kernel path")
+        ));
     }
 }
