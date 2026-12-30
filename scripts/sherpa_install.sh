@@ -1103,7 +1103,7 @@ RuntimeDirectoryPreserve=yes
 ExecStart=/opt/sherpa/bin/sherpa-fcmd \
     --socket /run/sherpa-fcmd/fcmd.sock \
     --socket-group sherpa \
-    --chroot-base /opt/sherpa/jailer \
+    --chroot-base-dir /opt/sherpa/jailer \
     --state-dir /opt/sherpa/firecracker/state
 Restart=on-failure
 RestartSec=5

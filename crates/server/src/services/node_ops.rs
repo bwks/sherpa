@@ -2566,10 +2566,12 @@ fn linux_cloud_init(
         write_files.push(doas_file);
     }
 
-    let mut user = match (
-        node.model_kind.model(),
-        &vm_settings(node_image)?.os_variant,
-    ) {
+    let os_variant = match &node_image.settings {
+        data::KindSettings::VirtualMachine(vm) => &vm.os_variant,
+        data::KindSettings::MicroVm(_) => &data::OsVariant::Linux,
+        _ => &vm_settings(node_image)?.os_variant,
+    };
+    let mut user = match (node.model_kind.model(), os_variant) {
         (data::NodeModel::NixosLinux, _) => guest_account::nixos_cloud_init_user(account)?,
         (_, data::OsVariant::Bsd) => {
             guest_account::bsd_cloud_init_user(account, node.model_kind.model())?

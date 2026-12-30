@@ -258,6 +258,7 @@ impl FirecrackerApi {
                     .context("Failed to read Firecracker API response body")?;
                 buf
             }
+            None if status == 204 || status == 304 || status < 200 => Vec::new(),
             None => {
                 let mut buf = Vec::new();
                 reader
@@ -336,13 +337,17 @@ mod tests {
                 let reply = if request_line.starts_with("GET / ") {
                     let json = r#"{"id":"vm1","state":"Running","vmm_version":"1.16.0"}"#;
                     format!(
-                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{json}",
+                        "HTTP/1.1 200 \r\nServer: Firecracker API\r\nConnection: keep-alive\r\nContent-Length: {}\r\n\r\n{json}",
                         json.len()
                     )
                 } else {
-                    "HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n".to_owned()
+                    "HTTP/1.1 204 \r\nServer: Firecracker API\r\nConnection: keep-alive\r\n\r\n"
+                        .to_owned()
                 };
                 stream.write_all(reply.as_bytes()).await.unwrap();
+                stream.flush().await.unwrap();
+                let mut drain = [0u8; 1];
+                let _ = stream.read(&mut drain).await;
             }
         });
 

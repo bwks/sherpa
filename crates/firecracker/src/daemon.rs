@@ -149,45 +149,49 @@ impl RuntimeBackend for JailerRuntime {
         let stderr = dup_stdio(&slave)?;
         drop(slave);
 
-        let mut child = match Command::new(&self.jailer_bin)
-            .args(&args)
-            .stdin(stdin)
-            .stdout(stdout)
-            .stderr(stderr)
-            .spawn()
-        {
-            Ok(child) => child,
+        let mut child = Some(
+            match Command::new(&self.jailer_bin)
+                .args(&args)
+                .stdin(stdin)
+                .stdout(stdout)
+                .stderr(stderr)
+                .spawn()
+            {
+                Ok(child) => child,
+                Err(error) => {
+                    console.stop();
+                    rollback_taps_and_jail(&layout, &created_taps).await;
+                    return Err(error).with_context(|| {
+                        format!("Failed to spawn jailer {}", self.jailer_bin.display())
+                    });
+                }
+            },
+        );
+
+        let pid = match wait_for_socket(&layout, &mut child).await {
+            Ok(pid) => pid,
             Err(error) => {
+                kill_process(None, &mut child).await;
                 console.stop();
                 rollback_taps_and_jail(&layout, &created_taps).await;
-                return Err(error).with_context(|| {
-                    format!("Failed to spawn jailer {}", self.jailer_bin.display())
-                });
+                return Err(error);
             }
         };
 
-        if let Err(error) = wait_for_socket(&layout.host_api_socket, &mut child).await {
-            let _ = child.kill().await;
-            console.stop();
-            rollback_taps_and_jail(&layout, &created_taps).await;
-            return Err(error);
-        }
-
         let api = FirecrackerApi::new(&layout.host_api_socket);
         if let Err(error) = configure_and_start_firecracker(&api, spec).await {
-            let _ = child.kill().await;
+            kill_process(pid, &mut child).await;
             console.stop();
             rollback_taps_and_jail(&layout, &created_taps).await;
             return Err(error);
         }
 
-        let pid = child.id();
         Ok(RunningVm {
             pid,
             uid,
             api_socket: layout.host_api_socket.clone(),
             layout,
-            child: Some(child),
+            child,
             console: Some(console),
         })
     }
@@ -199,22 +203,22 @@ impl RuntimeBackend for JailerRuntime {
     }
 
     fn is_alive(&self, vm: &mut RunningVm) -> bool {
-        if let Some(child) = vm.child.as_mut() {
-            matches!(child.try_wait(), Ok(None))
+        if let Some(child) = vm.child.as_mut()
+            && matches!(child.try_wait(), Ok(Some(_)))
+        {
+            vm.child = None;
+        }
+        if let Some(pid) = vm.pid {
+            pid_is_alive(pid)
         } else {
-            false
+            vm.child
+                .as_mut()
+                .is_some_and(|child| matches!(child.try_wait(), Ok(None)))
         }
     }
 
     async fn force_kill(&self, vm: &mut RunningVm) -> Result<()> {
-        if let Some(child) = vm.child.as_mut() {
-            let _ = child.kill().await;
-            let _ = child.wait().await;
-            return Ok(());
-        }
-        if let Some(pid) = vm.pid {
-            let _ = kill(Pid::from_raw(i32::try_from(pid)?), Signal::SIGKILL);
-        }
+        kill_process(vm.pid, &mut vm.child).await;
         Ok(())
     }
 
@@ -335,22 +339,68 @@ fn cleanup_jail_dir(layout: &JailLayout) {
     }
 }
 
-async fn wait_for_socket(socket_path: &Path, child: &mut Child) -> Result<()> {
+async fn wait_for_socket(layout: &JailLayout, child: &mut Option<Child>) -> Result<Option<u32>> {
     let deadline = Instant::now() + Duration::from_secs(API_SOCKET_TIMEOUT_SECS);
     loop {
-        if socket_path.exists() {
-            return Ok(());
+        if let Some(proc) = child.as_mut()
+            && let Some(status) = proc.try_wait().context("Failed to poll jailer child")?
+        {
+            *child = None;
+            if !status.success() {
+                bail!("Firecracker jailer exited before creating API socket: {status}");
+            }
         }
-        if let Some(status) = child.try_wait().context("Failed to poll jailer child")? {
-            bail!("Firecracker jailer exited before creating API socket: {status}");
+        if layout.host_api_socket.exists() {
+            let pid = read_jailer_pid(layout).or_else(|| child.as_ref().and_then(Child::id));
+            return Ok(pid);
         }
         if Instant::now() >= deadline {
             bail!(
                 "Timed out waiting for Firecracker API socket {}",
-                socket_path.display()
+                layout.host_api_socket.display()
             );
         }
         time::sleep(Duration::from_millis(API_SOCKET_WAIT_MS)).await;
+    }
+}
+
+fn read_jailer_pid(layout: &JailLayout) -> Option<u32> {
+    fs::read_to_string(layout.jail_root.join("firecracker.pid"))
+        .ok()?
+        .trim()
+        .parse::<u32>()
+        .ok()
+}
+
+fn pid_is_alive(pid: u32) -> bool {
+    let Ok(raw_pid) = i32::try_from(pid) else {
+        return false;
+    };
+    if kill(Pid::from_raw(raw_pid), None).is_err() {
+        return false;
+    }
+    if let Ok(stat) = fs::read_to_string(format!("/proc/{pid}/stat"))
+        && let Some((_, rest)) = stat.rsplit_once(')')
+        && rest.trim_start().starts_with('Z')
+    {
+        return false;
+    }
+    true
+}
+
+async fn kill_process(pid: Option<u32>, child: &mut Option<Child>) {
+    if let Some(pid) = pid
+        && let Ok(raw_pid) = i32::try_from(pid)
+    {
+        let _ = kill(Pid::from_raw(raw_pid), Signal::SIGKILL);
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while pid_is_alive(pid) && Instant::now() < deadline {
+            time::sleep(Duration::from_millis(API_SOCKET_WAIT_MS)).await;
+        }
+    }
+    if let Some(mut proc) = child.take() {
+        let _ = proc.kill().await;
+        let _ = proc.wait().await;
     }
 }
 
