@@ -40,6 +40,7 @@ pub(super) struct ReadinessInputs<'a> {
     pub(super) container_nodes: &'a [topology::NodeExpanded],
     pub(super) vm_nodes: &'a [topology::NodeExpanded],
     pub(super) unikernel_nodes: &'a [topology::NodeExpanded],
+    pub(super) micro_vm_nodes: &'a [topology::NodeExpanded],
     pub(super) lab_node_data: &'a [data::LabNodeData],
     pub(super) ztp_records: &'a [data::ZtpRecord],
     pub(super) container_settings: &'a HashMap<String, ContainerSettings>,
@@ -83,6 +84,7 @@ pub(super) async fn wait_for_nodes(
         .iter()
         .chain(inputs.unikernel_nodes)
         .chain(inputs.vm_nodes)
+        .chain(inputs.micro_vm_nodes)
         .collect();
     let node_names = all_nodes
         .iter()
@@ -131,6 +133,11 @@ pub(super) async fn wait_for_nodes(
         for vm in inputs.vm_nodes {
             if !readiness.connected.contains(&vm.name) {
                 readiness.check_vm(vm).await?;
+            }
+        }
+        for micro_vm in inputs.micro_vm_nodes {
+            if !readiness.connected.contains(&micro_vm.name) {
+                readiness.check_vm(micro_vm).await?;
             }
         }
         for unikernel in inputs.unikernel_nodes {

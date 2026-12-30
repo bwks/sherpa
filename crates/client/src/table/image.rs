@@ -75,10 +75,10 @@ fn skipped_model_cells(model: &SkippedModel) -> [String; 2] {
 
 /// Renders a two-column key-value table with the `NodeConfig` fields of an image. Each row
 /// is named by its key in the image JSON, as `group.field` for the grouped settings: the groups
-/// every kind takes, then the image's own kind's group, `vm`, `container` or `unikernel`.
+/// every kind takes, then the image's own kind's group, `vm`, `container`, `unikernel` or
+/// `micro_vm`.
 #[must_use]
 pub fn render_image_detail_table(image: &NodeConfig) -> String {
-    let optional = |value: Option<&str>| value.unwrap_or("none").to_owned();
     let mut rows = vec![
         ["model".to_owned(), image.model.to_string()],
         ["kind".to_owned(), image.kind().to_string()],
@@ -99,8 +99,22 @@ pub fn render_image_detail_table(image: &NodeConfig) -> String {
             image.interfaces.reserved_count.to_string(),
         ],
     ];
-    match &image.settings {
-        KindSettings::VirtualMachine(vm) => rows.extend([
+    rows.extend(kind_detail_rows(&image.settings));
+    render_table(
+        IMAGE_DETAIL_HEADERS,
+        &rows,
+        &TableLayout {
+            title: Some("Image Detail"),
+            header_row: false,
+            ..TableLayout::default()
+        },
+    )
+}
+
+fn kind_detail_rows(settings: &KindSettings) -> Vec<[String; 2]> {
+    let optional = |value: Option<&str>| value.unwrap_or("none").to_owned();
+    match settings {
+        KindSettings::VirtualMachine(vm) => vec![
             ["vm.os_variant".to_owned(), vm.os_variant.to_string()],
             [
                 "vm.cpu.architecture".to_owned(),
@@ -125,8 +139,8 @@ pub fn render_image_detail_table(image: &NodeConfig) -> String {
                 vm.interfaces.mtu.to_string(),
             ],
             ["vm.ztp.method".to_owned(), vm.ztp.method.to_string()],
-        ]),
-        KindSettings::Container(container) => rows.extend([
+        ],
+        KindSettings::Container(container) => vec![
             [
                 "container.repo".to_owned(),
                 optional(container.repo.as_deref()),
@@ -135,8 +149,8 @@ pub fn render_image_detail_table(image: &NodeConfig) -> String {
                 "container.ztp.method".to_owned(),
                 container.ztp.method.to_string(),
             ],
-        ]),
-        KindSettings::Unikernel(unikernel) => rows.extend([
+        ],
+        KindSettings::Unikernel(unikernel) => vec![
             [
                 "unikernel.boot_mode".to_owned(),
                 unikernel.boot_mode.to_string(),
@@ -161,17 +175,26 @@ pub fn render_image_detail_table(image: &NodeConfig) -> String {
                 "unikernel.interfaces.mtu".to_owned(),
                 unikernel.interfaces.mtu.to_string(),
             ],
-        ]),
+        ],
+        KindSettings::MicroVm(micro_vm) => vec![
+            [
+                "micro_vm.kernel".to_owned(),
+                optional(micro_vm.kernel.as_deref()),
+            ],
+            [
+                "micro_vm.boot_args".to_owned(),
+                optional(micro_vm.boot_args.as_deref()),
+            ],
+            [
+                "micro_vm.interfaces.mtu".to_owned(),
+                micro_vm.interfaces.mtu.to_string(),
+            ],
+            [
+                "micro_vm.ztp.method".to_owned(),
+                micro_vm.ztp.method.to_string(),
+            ],
+        ],
     }
-    render_table(
-        IMAGE_DETAIL_HEADERS,
-        &rows,
-        &TableLayout {
-            title: Some("Image Detail"),
-            header_row: false,
-            ..TableLayout::default()
-        },
-    )
 }
 
 #[cfg(test)]

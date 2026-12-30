@@ -306,6 +306,13 @@ pub struct VmZtpResult {
     pub firmware: VmFirmware,
 }
 
+/// Generated ZTP artifacts for a Firecracker microVM node.
+pub struct MicroVmZtpResult {
+    pub ztp_record: data::ZtpRecord,
+    pub mac_address: String,
+    pub staged_seed_iso: Option<PathBuf>,
+}
+
 /// What a VM's model gives its guest through the firmware, beyond its disks.
 #[derive(Debug, Default)]
 pub struct VmFirmware {
@@ -1601,6 +1608,95 @@ pub(crate) fn generate_vm_ztp(
     })
 }
 
+/// Generate a Firecracker microVM's ZTP configuration (cloud-init or `NoCloud` seed ISO) and DHCP
+/// host entry.
+///
+/// # Errors
+///
+/// Fails when the owner's account cannot be provisioned, the ZTP method is unsupported, or the
+/// seed ISO cannot be written.
+#[instrument(level = "debug", skip_all, fields(node_name = %node.name))]
+pub(crate) fn generate_micro_vm_ztp(
+    node: &mut topology::NodeExpanded,
+    node_image: &data::NodeConfig,
+    lab: &LabZtp<'_>,
+    node_ipv4_address: Ipv4Addr,
+    mgmt_mac: Option<&str>,
+    cert_paths: Option<&NodeCertPaths>,
+) -> Result<MicroVmZtpResult> {
+    let LabZtp {
+        lab_id,
+        lab_dir,
+        images_dir,
+        dns,
+        mgmt_net,
+        progress,
+        owner_account,
+    } = *lab;
+    let tftp_dir = format!("{lab_dir}/{ZTP_DIR}/{TFTP_DIR}");
+    let node_account = guest_account::node_owner(owner_account, node, node_image)?;
+    let guest_account = node_account.as_ref();
+    let node_name_with_lab = format!("{}-{}", node.name, lab_id);
+    let mac_address = mgmt_mac.map_or_else(|| util::random_mac(KVM_OUI), ToString::to_string);
+    let boot_dir = vm_boot_dir(lab_dir, &node.name);
+    let ztp = NodeZtp {
+        lab_dir,
+        boot_dir: &boot_dir,
+        tftp_dir: &tftp_dir,
+        images_dir,
+        device_password: &owner_account.device_password,
+        dns,
+        mgmt_net,
+        progress,
+        node_ipv4_address,
+        mac_address: &mac_address,
+        node_name_with_lab: &node_name_with_lab,
+        cert_paths,
+        guest_account,
+    };
+    let setting = effective_ztp(node.ztp.method, node_image);
+    let custom_ztp = take_custom_ztp_config(node, progress);
+    let staged_seed_iso = match setting {
+        data::Ztp::Disabled => {
+            let _ = progress.send_status(
+                format!("ZTP is off for microVM: {}", node.name),
+                StatusKind::Info,
+            );
+            None
+        }
+        data::Ztp::CloudInit => {
+            generate_cloud_init_ztp(node, node_image, &ztp)?;
+            Some(PathBuf::from(format!("{boot_dir}/{ZTP_ISO}")))
+        }
+        data::Ztp::NoCloud => {
+            generate_nocloud_ztp(node, &ztp, custom_ztp.as_deref())?;
+            Some(PathBuf::from(format!("{boot_dir}/{ZTP_ISO}")))
+        }
+        other => {
+            bail!(
+                "ZTP method '{other}' is not supported for Firecracker microVM node '{}'",
+                node.name
+            );
+        }
+    };
+
+    let ztp_record = data::ZtpRecord {
+        node_name: node.name.clone(),
+        config_file: format!("{}.conf", node.name),
+        ipv4_address: node_ipv4_address,
+        ipv6_address: node.ipv6_address,
+        mac_address: mac_address.clone(),
+        ztp: setting,
+        ssh_port: node.model_kind.has_ssh().then_some(SSH_PORT),
+    };
+
+    Ok(MicroVmZtpResult {
+        ztp_record,
+        mac_address,
+        staged_seed_iso,
+    })
+}
+
 /// Generate the VM's configuration by its ZTP setting, and return the media that carry it to
 /// the VM. With ZTP off there is nothing to generate and no media. `volume` is a container's
 /// method, and the validator refuses it for a VM before the node is planned, so reaching it
@@ -2470,10 +2566,12 @@ fn linux_cloud_init(
         write_files.push(doas_file);
     }
 
-    let mut user = match (
-        node.model_kind.model(),
-        &vm_settings(node_image)?.os_variant,
-    ) {
+    let os_variant = match &node_image.settings {
+        data::KindSettings::VirtualMachine(vm) => &vm.os_variant,
+        data::KindSettings::MicroVm(_) => &data::OsVariant::Linux,
+        _ => &vm_settings(node_image)?.os_variant,
+    };
+    let mut user = match (node.model_kind.model(), os_variant) {
         (data::NodeModel::NixosLinux, _) => guest_account::nixos_cloud_init_user(account)?,
         (_, data::OsVariant::Bsd) => {
             guest_account::bsd_cloud_init_user(account, node.model_kind.model())?
@@ -7797,5 +7895,32 @@ echo "$*" >> '{}'
             setup.clone_disks[0].src,
             "/images/nanos_unikernel/unikernel/0.1/disk.qcow2"
         );
+    }
+
+    #[test]
+    fn micro_vm_020_ubuntu_micro_vm_cloud_init_ztp_builds_nocloud_seed_iso() {
+        let lab = ZtpLab::new();
+        let model_kind =
+            ModelKind::new(data::NodeModel::UbuntuLinux, Some(data::NodeKind::MicroVm)).unwrap();
+        let mut node = topology::NodeExpanded {
+            name: "agent1".to_owned(),
+            model_kind,
+            ..Default::default()
+        };
+        let image = model_kind.node_config();
+        let result = generate_micro_vm_ztp(
+            &mut node,
+            &image,
+            &lab.lab(),
+            Ipv4Addr::new(172, 31, 1, 21),
+            Some("52:54:00:aa:bb:cc"),
+            None,
+        )
+        .unwrap();
+        let iso = result
+            .staged_seed_iso
+            .expect("cloud-init microVM should build a seed ISO");
+        assert!(iso.exists(), "seed ISO missing at {}", iso.display());
+        assert_eq!(result.mac_address, "52:54:00:aa:bb:cc");
     }
 }

@@ -7,9 +7,10 @@ use rtnetlink::packet_route::link::{
 };
 use rtnetlink::{Error, Handle};
 use shared::konst::{MTU_JUMBO_NET, NETNS_VETH_INDEX_ATTEMPTS};
+use tokio::process::Command;
 use tracing::instrument;
 
-use crate::linux::{find_link_index, get_link_index, setup_netlink};
+use crate::linux::{find_link_index, get_link_index, set_link_properties, setup_netlink};
 
 /// How the two ends of a veth into a container come up.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -201,6 +202,97 @@ pub async fn get_ifindex(iface_name: &str) -> Result<u32> {
 pub async fn find_ifindex(iface_name: &str) -> Result<Option<u32>> {
     let handle = setup_netlink().await?;
     find_link_index(&handle, iface_name).await
+}
+
+/// Create a persistent host TAP interface named `name` with `vnet_hdr` enabled (required by
+/// Firecracker's `virtio-net` backend), optionally owned by `owner` (`(uid, gid)`) so an
+/// unprivileged jailed process can open it without `CAP_NET_ADMIN`, then bring it up with
+/// `alias` and `mtu`.
+///
+/// A stale TUN/TAP interface already named `name` is deleted first. Any other existing
+/// interface with that name fails the request.
+///
+/// # Errors
+///
+/// Fails when `name` is taken by a non-TUN/TAP interface, `ip tuntap add` fails, or netlink
+/// cannot configure the new TAP interface.
+#[instrument(fields(%name, %alias, mtu, ?owner), level = "debug")]
+pub async fn create_tap(
+    name: &str,
+    alias: &str,
+    mtu: u32,
+    owner: Option<(u32, u32)>,
+) -> Result<()> {
+    let handle = setup_netlink().await?;
+    let mut links = handle.link().get().match_name(name.to_owned()).execute();
+    if let Ok(Some(link)) = links.try_next().await {
+        if !is_tun_device(&link) {
+            bail!("cannot create tap {name}: an interface with that name already exists");
+        }
+        tracing::warn!(tap = %name, "deleting a stale tap interface");
+        handle
+            .link()
+            .del(link.header.index)
+            .execute()
+            .await
+            .with_context(|| format!("failed to delete stale tap {name}"))?;
+    }
+
+    let args = tuntap_add_args(name, owner);
+    let output = Command::new("ip")
+        .args(&args)
+        .output()
+        .await
+        .with_context(|| format!("failed to invoke `ip tuntap` for {name}"))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        bail!(
+            "failed to create tap {name} (`ip {}`): {}",
+            args.join(" "),
+            stderr.trim()
+        );
+    }
+
+    let index = get_link_index(&handle, name).await?;
+    if let Err(error) = set_link_properties(&handle, name, index, alias, mtu).await {
+        if let Err(del) = handle.link().del(index).execute().await {
+            tracing::warn!(tap = %name, error = %del, "failed to delete tap after setup error");
+        }
+        return Err(error).with_context(|| format!("failed to configure tap {name}"));
+    }
+
+    tracing::info!(tap = %name, alias = %alias, mtu, ?owner, "Created persistent tap interface");
+    Ok(())
+}
+
+/// The `ip` arguments that create persistent TAP `name` with `vnet_hdr` and optional owner.
+fn tuntap_add_args(name: &str, owner: Option<(u32, u32)>) -> Vec<String> {
+    let mut args = vec![
+        "tuntap".to_owned(),
+        "add".to_owned(),
+        "dev".to_owned(),
+        name.to_owned(),
+        "mode".to_owned(),
+        "tap".to_owned(),
+    ];
+    if let Some((uid, gid)) = owner {
+        args.push("user".to_owned());
+        args.push(uid.to_string());
+        args.push("group".to_owned());
+        args.push(gid.to_string());
+    }
+    args.push("vnet_hdr".to_owned());
+    args
+}
+
+/// Whether `link` is a TUN/TAP device.
+fn is_tun_device(link: &LinkMessage) -> bool {
+    link.attributes.iter().any(|attribute| {
+        matches!(
+            attribute,
+            LinkAttribute::LinkInfo(info) if info.contains(&LinkInfo::Kind(InfoKind::Tun))
+        )
+    })
 }
 
 /// Whether `link` is a veth whose peer is in another network namespace: the host end of a

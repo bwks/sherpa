@@ -206,6 +206,21 @@ pub(crate) fn lab_ztp_records(
                 ztp: Ztp::Disabled,
                 ssh_port: Some(SSH_PORT),
             },
+            NodeKind::MicroVm => ZtpRecord {
+                node_name: name.clone(),
+                config_file: format!("{name}.conf"),
+                ipv4_address: ipv4,
+                ipv6_address: node
+                    .record
+                    .mgmt_ipv6
+                    .as_deref()
+                    .map(str::parse::<Ipv6Addr>)
+                    .transpose()
+                    .with_context(|| format!("Node '{name}' has an invalid IPv6 address"))?,
+                mac_address,
+                ztp: effective_ztp(node.method, &node.image),
+                ssh_port: node.image.model_kind()?.has_ssh().then_some(SSH_PORT),
+            },
         });
     }
     Ok(records)
@@ -217,6 +232,7 @@ fn kind_order(kind: NodeKind) -> u8 {
         NodeKind::Container => 0,
         NodeKind::VirtualMachine => 1,
         NodeKind::Unikernel => 2,
+        NodeKind::MicroVm => 3,
     }
 }
 

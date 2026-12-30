@@ -28,7 +28,7 @@ use crate::konst::{
 };
 
 use super::RecordId;
-use super::kind_settings::{self, CONTAINER_GROUP, UNIKERNEL_GROUP, VM_GROUP};
+use super::kind_settings::{self, CONTAINER_GROUP, MICRO_VM_GROUP, UNIKERNEL_GROUP, VM_GROUP};
 use super::model_kind::ModelKind;
 use super::node_base;
 
@@ -122,6 +122,8 @@ pub enum NodeModel {
 
     UnikraftUnikernel,
     NanosUnikernel,
+
+    FirecrackerKernel,
 }
 impl fmt::Display for NodeModel {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -224,6 +226,9 @@ impl fmt::Display for NodeModel {
             // Unikernels
             NodeModel::UnikraftUnikernel => write!(f, "unikraft_unikernel"),
             NodeModel::NanosUnikernel => write!(f, "nanos_unikernel"),
+
+            // Firecracker
+            NodeModel::FirecrackerKernel => write!(f, "firecracker_kernel"),
         }
     }
 }
@@ -333,6 +338,9 @@ impl FromStr for NodeModel {
             "unikraft_unikernel" => Ok(NodeModel::UnikraftUnikernel),
             "nanos_unikernel" => Ok(NodeModel::NanosUnikernel),
 
+            // Firecracker
+            "firecracker_kernel" => Ok(NodeModel::FirecrackerKernel),
+
             _ => Err(SharedError::UnknownNodeModel { name: s.to_owned() }),
         }
     }
@@ -406,11 +414,14 @@ impl NodeModel {
             NodeModel::AristaEos | NodeModel::JuniperEvolved | NodeModel::SonicLinux => {
                 &[NodeKind::VirtualMachine, NodeKind::Container]
             }
+            NodeModel::UbuntuLinux => &[NodeKind::VirtualMachine, NodeKind::MicroVm],
             NodeModel::Generic => &[
                 NodeKind::VirtualMachine,
                 NodeKind::Container,
                 NodeKind::Unikernel,
+                NodeKind::MicroVm,
             ],
+            NodeModel::FirecrackerKernel => &[NodeKind::MicroVm],
             NodeModel::ArubaAoscx
             | NodeModel::CiscoAsa
             | NodeModel::CiscoCsr1000
@@ -437,7 +448,6 @@ impl NodeModel {
             | NodeModel::RedhatLinux
             | NodeModel::OpensuseLinux
             | NodeModel::SuseLinux
-            | NodeModel::UbuntuLinux
             | NodeModel::OmarchyLinux
             | NodeModel::NixosLinux
             | NodeModel::KaliLinux
@@ -772,6 +782,7 @@ pub enum NodeKind {
     VirtualMachine,
     Container,
     Unikernel,
+    MicroVm,
 }
 impl fmt::Display for NodeKind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -779,6 +790,7 @@ impl fmt::Display for NodeKind {
             NodeKind::VirtualMachine => write!(f, "virtual_machine"),
             NodeKind::Container => write!(f, "container"),
             NodeKind::Unikernel => write!(f, "unikernel"),
+            NodeKind::MicroVm => write!(f, "micro_vm"),
         }
     }
 }
@@ -790,6 +802,7 @@ impl FromStr for NodeKind {
             "virtual_machine" => Ok(NodeKind::VirtualMachine),
             "container" => Ok(NodeKind::Container),
             "unikernel" => Ok(NodeKind::Unikernel),
+            "micro_vm" => Ok(NodeKind::MicroVm),
             _ => Err(format!("Unknown node kind: {s}")),
         }
     }
@@ -975,12 +988,33 @@ pub struct UnikernelSettings {
     pub interfaces: InterfaceDeviceSettings,
 }
 
+/// The network interface settings of a microVM image. Firecracker attaches virtio-net devices
+/// with this MTU.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MicroVmInterfaceSettings {
+    pub mtu: u16,
+}
+
+/// `micro_vm`: the settings only a Firecracker microVM image takes.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MicroVmSettings {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kernel: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub boot_args: Option<String>,
+    pub interfaces: MicroVmInterfaceSettings,
+    pub ztp: ZtpSettings,
+}
+
 /// The settings of one kind of node image. An image holds exactly one, and its kind is which.
 #[derive(Clone, Debug, PartialEq)]
 pub enum KindSettings {
     VirtualMachine(VmSettings),
     Container(ContainerSettings),
     Unikernel(UnikernelSettings),
+    MicroVm(MicroVmSettings),
 }
 
 impl KindSettings {
@@ -991,13 +1025,14 @@ impl KindSettings {
             KindSettings::VirtualMachine(_) => NodeKind::VirtualMachine,
             KindSettings::Container(_) => NodeKind::Container,
             KindSettings::Unikernel(_) => NodeKind::Unikernel,
+            KindSettings::MicroVm(_) => NodeKind::MicroVm,
         }
     }
 }
 
 /// A node image: the model and version, and how Sherpa builds and boots its nodes. It holds
-/// the groups every kind takes and exactly one kind's group, `vm`, `container` or
-/// `unikernel`, so an image cannot hold another kind's settings. In JSON the kind is the
+/// the groups every kind takes and exactly one kind's group, `vm`, `container`, `unikernel` or
+/// `micro_vm`, so an image cannot hold another kind's settings. In JSON the kind is the
 /// `kind` field and the group sits beside it; a group that does not match `kind`, or a second
 /// group, is refused.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
@@ -1033,6 +1068,8 @@ struct NodeConfigFields {
     container: Option<ContainerSettings>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     unikernel: Option<UnikernelSettings>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    micro_vm: Option<MicroVmSettings>,
 }
 
 impl TryFrom<NodeConfigFields> for NodeConfig {
@@ -1051,6 +1088,11 @@ impl TryFrom<NodeConfigFields> for NodeConfig {
                 fields.unikernel.is_some(),
                 kind_settings::UNIKERNEL,
             ),
+            (
+                MICRO_VM_GROUP,
+                fields.micro_vm.is_some(),
+                kind_settings::MICRO_VM,
+            ),
         ];
         if let Some((group, ..)) = kind_settings::first_not_taken(fields.kind, &groups) {
             bail!(
@@ -1059,10 +1101,17 @@ impl TryFrom<NodeConfigFields> for NodeConfig {
                 fields.kind
             );
         }
-        let settings = match (fields.kind, fields.vm, fields.container, fields.unikernel) {
-            (NodeKind::VirtualMachine, Some(vm), _, _) => KindSettings::VirtualMachine(vm),
-            (NodeKind::Container, _, Some(container), _) => KindSettings::Container(container),
-            (NodeKind::Unikernel, _, _, Some(unikernel)) => KindSettings::Unikernel(unikernel),
+        let settings = match (
+            fields.kind,
+            fields.vm,
+            fields.container,
+            fields.unikernel,
+            fields.micro_vm,
+        ) {
+            (NodeKind::VirtualMachine, Some(vm), _, _, _) => KindSettings::VirtualMachine(vm),
+            (NodeKind::Container, _, Some(container), _, _) => KindSettings::Container(container),
+            (NodeKind::Unikernel, _, _, Some(unikernel), _) => KindSettings::Unikernel(unikernel),
+            (NodeKind::MicroVm, _, _, _, Some(micro_vm)) => KindSettings::MicroVm(micro_vm),
             (kind, ..) => bail!(
                 "Node image '{}' is a {kind} image and needs its `{}` group",
                 fields.model,
@@ -1085,10 +1134,11 @@ impl TryFrom<NodeConfigFields> for NodeConfig {
 impl From<NodeConfig> for NodeConfigFields {
     fn from(config: NodeConfig) -> Self {
         let kind = config.kind();
-        let (vm, container, unikernel) = match config.settings {
-            KindSettings::VirtualMachine(vm) => (Some(vm), None, None),
-            KindSettings::Container(container) => (None, Some(container), None),
-            KindSettings::Unikernel(unikernel) => (None, None, Some(unikernel)),
+        let (vm, container, unikernel, micro_vm) = match config.settings {
+            KindSettings::VirtualMachine(vm) => (Some(vm), None, None, None),
+            KindSettings::Container(container) => (None, Some(container), None, None),
+            KindSettings::Unikernel(unikernel) => (None, None, Some(unikernel), None),
+            KindSettings::MicroVm(micro_vm) => (None, None, None, Some(micro_vm)),
         };
         Self {
             id: config.id,
@@ -1102,6 +1152,7 @@ impl From<NodeConfig> for NodeConfigFields {
             vm,
             container,
             unikernel,
+            micro_vm,
         }
     }
 }
@@ -1128,6 +1179,7 @@ impl NodeConfig {
         match &self.settings {
             KindSettings::VirtualMachine(vm) => vm.ztp.method,
             KindSettings::Container(container) => container.ztp.method,
+            KindSettings::MicroVm(micro_vm) => micro_vm.ztp.method,
             KindSettings::Unikernel(_) => Ztp::Disabled,
         }
     }
@@ -1137,7 +1189,9 @@ impl NodeConfig {
     pub fn vm(&self) -> Option<&VmSettings> {
         match &self.settings {
             KindSettings::VirtualMachine(vm) => Some(vm),
-            KindSettings::Container(_) | KindSettings::Unikernel(_) => None,
+            KindSettings::Container(_) | KindSettings::Unikernel(_) | KindSettings::MicroVm(_) => {
+                None
+            }
         }
     }
 
@@ -1146,7 +1200,9 @@ impl NodeConfig {
     pub fn container(&self) -> Option<&ContainerSettings> {
         match &self.settings {
             KindSettings::Container(container) => Some(container),
-            KindSettings::VirtualMachine(_) | KindSettings::Unikernel(_) => None,
+            KindSettings::VirtualMachine(_)
+            | KindSettings::Unikernel(_)
+            | KindSettings::MicroVm(_) => None,
         }
     }
 
@@ -1155,17 +1211,42 @@ impl NodeConfig {
     pub fn unikernel(&self) -> Option<&UnikernelSettings> {
         match &self.settings {
             KindSettings::Unikernel(unikernel) => Some(unikernel),
-            KindSettings::VirtualMachine(_) | KindSettings::Container(_) => None,
+            KindSettings::VirtualMachine(_)
+            | KindSettings::Container(_)
+            | KindSettings::MicroVm(_) => None,
         }
     }
 
-    /// The network device of a virtual machine or unikernel image; `None` for a container,
-    /// whose interfaces Docker makes.
+    /// The image's `micro_vm` group, if it is a microVM image.
+    #[must_use]
+    pub fn micro_vm(&self) -> Option<&MicroVmSettings> {
+        match &self.settings {
+            KindSettings::MicroVm(micro_vm) => Some(micro_vm),
+            KindSettings::VirtualMachine(_)
+            | KindSettings::Container(_)
+            | KindSettings::Unikernel(_) => None,
+        }
+    }
+
+    /// The network device of a virtual machine or unikernel image; `None` for a container or
+    /// microVM.
     #[must_use]
     pub fn interface_device(&self) -> Option<&InterfaceDeviceSettings> {
         match &self.settings {
             KindSettings::VirtualMachine(vm) => Some(&vm.interfaces),
             KindSettings::Unikernel(unikernel) => Some(&unikernel.interfaces),
+            KindSettings::Container(_) | KindSettings::MicroVm(_) => None,
+        }
+    }
+
+    /// The interface MTU of a virtual machine, unikernel or microVM image; `None` for a
+    /// container.
+    #[must_use]
+    pub fn interface_mtu(&self) -> Option<u16> {
+        match &self.settings {
+            KindSettings::VirtualMachine(vm) => Some(vm.interfaces.mtu),
+            KindSettings::Unikernel(unikernel) => Some(unikernel.interfaces.mtu),
+            KindSettings::MicroVm(micro_vm) => Some(micro_vm.interfaces.mtu),
             KindSettings::Container(_) => None,
         }
     }
@@ -1881,6 +1962,29 @@ impl NodeConfig {
     pub fn ubuntu_linux() -> NodeConfig {
         node_base::cloud_init_vm(NodeModel::UbuntuLinux)
     }
+    #[must_use]
+    pub fn ubuntu_linux_micro_vm() -> NodeConfig {
+        node_base::micro_vm(NodeModel::UbuntuLinux)
+    }
+    /// The Firecracker guest kernel image (`vmlinux`), which microVMs boot and is no node of
+    /// its own.
+    #[must_use]
+    pub fn firecracker_kernel() -> NodeConfig {
+        let base = node_base::micro_vm(NodeModel::FirecrackerKernel);
+        NodeConfig {
+            interfaces: InterfaceSettings {
+                data_count: 0,
+                ..base.interfaces
+            },
+            settings: KindSettings::MicroVm(MicroVmSettings {
+                ztp: ZtpSettings {
+                    method: Ztp::Disabled,
+                },
+                ..node_base::micro_vm_settings()
+            }),
+            ..base
+        }
+    }
     /// Talos Linux: immutable, API-managed Kubernetes OS with no SSH or shell.
     ///
     /// The machine config is delivered as `NoCloud` `user-data` on a `cidata` CD-ROM.
@@ -2283,6 +2387,16 @@ impl NodeConfig {
     #[must_use]
     pub fn generic_unikernel() -> NodeConfig {
         node_base::unikernel(NodeModel::Generic, UnikernelBootMode::DirectKernel)
+    }
+    #[must_use]
+    pub fn generic_micro_vm() -> NodeConfig {
+        NodeConfig {
+            settings: KindSettings::MicroVm(MicroVmSettings {
+                interfaces: MicroVmInterfaceSettings { mtu: MTU_STD },
+                ..node_base::micro_vm_settings()
+            }),
+            ..node_base::micro_vm(NodeModel::Generic)
+        }
     }
     #[must_use]
     pub fn unikraft_unikernel() -> NodeConfig {

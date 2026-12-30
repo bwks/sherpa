@@ -5,9 +5,9 @@ use shared::data::{
 };
 use topology::{
     Bridge, ContainerProvisioner, ContainerSecretFile, Link2, Manifest, ManifestImpairment, Node,
-    NodeContainer, NodeReadyCheck, NodeUnikernel, NodeVm, NodeZtp, Provisioner, ProvisionerFile,
-    SshProvisioner, StartupScript, SystemdUnit, TailscaleConfig, TalosCluster, TextFile,
-    VolumeMount,
+    NodeContainer, NodeMicroVm, NodeReadyCheck, NodeUnikernel, NodeVm, NodeZtp, Provisioner,
+    ProvisionerFile, SshProvisioner, StartupScript, SystemdUnit, TailscaleConfig, TalosCluster,
+    TextFile, VolumeMount,
 };
 
 use super::*;
@@ -95,6 +95,10 @@ fn full_node() -> Node {
         }),
         unikernel: Some(NodeUnikernel {
             cmdline: Some("console=ttyS0".to_owned()),
+        }),
+        micro_vm: Some(NodeMicroVm {
+            kernel: Some("6.18".to_owned()),
+            boot_args: Some("console=ttyS0 root=/dev/vda rw".to_owned()),
         }),
         ..full_node_files()
     }
@@ -251,6 +255,7 @@ fn assert_every_node_field_set(node: &Node) {
         vm,
         container,
         unikernel,
+        micro_vm,
         environment_variables,
         text_files,
         systemd_units,
@@ -304,6 +309,8 @@ fn assert_every_node_field_set(node: &Node) {
     assert!(commands.is_some() && volumes.is_some() && platform.is_some());
     let NodeUnikernel { cmdline } = unikernel.as_ref().unwrap();
     assert!(cmdline.is_some());
+    let NodeMicroVm { kernel, boot_args } = micro_vm.as_ref().unwrap();
+    assert!(kernel.is_some() && boot_args.is_some());
     for list in [
         environment_variables.as_ref().map(Vec::len),
         text_files.as_ref().map(Vec::len),

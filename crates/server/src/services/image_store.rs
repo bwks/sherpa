@@ -40,18 +40,25 @@ const PARTIAL_SUFFIX: &str = ".partial";
 pub(crate) enum ImageKind {
     VirtualMachine,
     Unikernel,
+    MicroVm,
     Sandbox,
 }
 
 impl ImageKind {
     /// Every kind folder.
-    pub(crate) const ALL: [ImageKind; 3] = [Self::VirtualMachine, Self::Unikernel, Self::Sandbox];
+    pub(crate) const ALL: [ImageKind; 4] = [
+        Self::VirtualMachine,
+        Self::Unikernel,
+        Self::MicroVm,
+        Self::Sandbox,
+    ];
 
     /// The kind folder of the disk images of node kind `kind`; `None` for a container.
     pub(crate) fn of(kind: NodeKind) -> Option<Self> {
         match kind {
             NodeKind::VirtualMachine => Some(Self::VirtualMachine),
             NodeKind::Unikernel => Some(Self::Unikernel),
+            NodeKind::MicroVm => Some(Self::MicroVm),
             NodeKind::Container => None,
         }
     }
@@ -61,6 +68,7 @@ impl ImageKind {
         match self {
             Self::VirtualMachine => "virtual_machine",
             Self::Unikernel => "unikernel",
+            Self::MicroVm => "micro_vm",
             Self::Sandbox => SANDBOX_STORE_DIR,
         }
     }
@@ -424,6 +432,14 @@ mod tests {
             (
                 paths.version_dir(NodeModel::Generic, ImageKind::Unikernel, "1.0"),
                 "/images/generic/unikernel/1.0",
+            ),
+            (
+                paths.version_dir(NodeModel::UbuntuLinux, ImageKind::MicroVm, "26.04"),
+                "/images/ubuntu_linux/micro_vm/26.04",
+            ),
+            (
+                paths.version_dir(NodeModel::FirecrackerKernel, ImageKind::MicroVm, "6.18.71"),
+                "/images/firecracker_kernel/micro_vm/6.18.71",
             ),
             (
                 paths.version_dir(NodeModel::AristaEos, ImageKind::Sandbox, "4.35.0F"),

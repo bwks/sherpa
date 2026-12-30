@@ -118,16 +118,22 @@ impl LabLinks {
             .collect()
     }
 
-    /// End `iface` of `node`, as its carrier is set: a container's host veth, or a tap of the
-    /// node's domain.
+    /// End `iface` of `node`, as its carrier is set: a container's host veth, a tap of the
+    /// node's libvirt domain, or a Firecracker microVM tap (no carrier control).
     pub(crate) fn end_device(&self, node: &RecordId, iface: &str) -> EndDevice {
         match self.kinds.get(node) {
             Some(NodeKind::Container) => EndDevice::Veth(iface.to_string()),
+            Some(NodeKind::MicroVm) => EndDevice::MicroVmTap(iface.to_string()),
             Some(NodeKind::VirtualMachine | NodeKind::Unikernel) | None => EndDevice::Tap {
                 domain: domain_name(&self.name(node), &self.lab_id),
                 tap: iface.to_string(),
             },
         }
+    }
+
+    /// Whether any node in this lab has kind `kind`.
+    pub(crate) fn has_kind(&self, kind: NodeKind) -> bool {
+        self.kinds.values().any(|k| *k == kind)
     }
 
     /// The lab's nodes that `runtimes` reports running. A node with no kind is taken as a
@@ -481,6 +487,7 @@ pub(crate) mod tests {
                 "ctr1-lab".to_string(),
                 ContainerStateStatusEnum::RUNNING,
             )])),
+            micro_vms: Some(HashMap::new()),
         };
         assert_eq!(
             lab.running(&runtimes),
@@ -493,6 +500,7 @@ pub(crate) mod tests {
                 "vm1-lab".to_string(),
                 ContainerStateStatusEnum::RUNNING,
             )])),
+            micro_vms: Some(HashMap::new()),
         };
         assert_eq!(lab.running(&runtimes), HashSet::new());
     }

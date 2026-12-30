@@ -27,7 +27,7 @@ Each behaviour lists its cases. A case is one test, whose name is its ID: `<beha
 | Path | Holds | Mode, owner | Made by |
 |---|---|---|---|
 | `/opt/sherpa` | everything below | `755 root:root` | install, update |
-| `/opt/sherpa/bin/sherpad`, `sherpa` | the binaries, linked from `/usr/local/bin` | folder and files `755 root:root` | install, update |
+| `/opt/sherpa/bin/sherpad`, `sherpa`, `sherpa-firecrackerd` | the binaries, linked from `/usr/local/bin` | folder and files `755 root:root` | install, update |
 | `/opt/sherpa/config/sherpa.toml` | the server's settings | folder `750`, file `600`, `sherpa:sherpa` | install (folder), `sherpad init` (file), update |
 | `/opt/sherpa/env/sherpa.env`, `sherpa.env.example` | the service's environment | folder `750`, files `600`, `sherpa:sherpa` | install, update |
 | `/opt/sherpa/.secret` | the login token secret and `db.key` | folder `700`, files `600`, `sherpa:sherpa` | install, update (folder), sherpad (files) |
@@ -37,10 +37,12 @@ Each behaviour lists its cases. A case is one test, whose name is its ID: `<beha
 | `/opt/sherpa/labs` | each lab's files | `2750 sherpa:sherpa` | install, update, sherpad |
 | `/opt/sherpa/libvirt` | the folder of the storage pool | `755 root:root` | install, update |
 | `/opt/sherpa/libvirt/images` | the storage pool: VM disks and ZTP media | `2750 sherpa:kvm` | install, update, sherpad |
+| `/opt/sherpa/firecracker`, `firecracker/state`, `jailer` | the Firecracker state and jailer roots | `755 root:root` | install, update |
+| `/opt/sherpa/firecracker/disks` | per-node microVM rootfs copies and seed ISOs | `750 sherpa:sherpa` | install, update |
 | `/opt/sherpa/images` | the node images, each in `<model>/<kind>/<version>/`, which QEMU reads through the `kvm` group | folders `775 sherpa:sherpa`, files `640 sherpa:kvm` | install, update; the model and kind folders `sherpad init`; the files sherpad's import, download and sandbox store build, and `sherpad doctor --images` |
 | `/opt/sherpa/images/blank_disk` | the blank disk templates, which only sherpad, as `sherpa`, reads, to copy them | folder `775`, files `400`, `sherpa:sherpa`; `sherpa:kvm` after `sherpad doctor --images` | install, update |
 | `/opt/sherpa/containers`, `bins`, `run` | sherpad's container and binary folders, its PID file and the console sockets | `755 sherpa:sherpa` | install, update |
-| `/etc/systemd/system/sherpad.service`, `/etc/logrotate.d/sherpad`, `/etc/tmpfiles.d/sherpa-thp.conf` | the service, log rotation, the transparent hugepages boot rule | `644 root` | install |
+| `/etc/systemd/system/sherpad.service`, `/etc/systemd/system/sherpa-firecrackerd.service`, `/etc/logrotate.d/sherpad`, `/etc/tmpfiles.d/sherpa-thp.conf` | the services, log rotation, the transparent hugepages boot rule | `644 root` | install (and update for `sherpa-firecrackerd.service`) |
 
 ## `install_preflight`: the install script refuses a host or a request it cannot install, before it changes anything
 
@@ -145,7 +147,7 @@ Each behaviour lists its cases. A case is one test, whose name is its ID: `<beha
 | 010 | The update script gives `sherpa.toml`, the env files, `sherpad.log` and its rotated copies their modes and `sherpa` as owner, setting the mode as `sherpa`, and changes no file's contents | unit (bats) |
 | 011 | The update script skips one of these files that is missing, and creates none | unit (bats) |
 | 012 | The update script leaves a symlink in the place of one, or in the place of its folder, and the link's target, as they are, and says so | unit (bats) |
-| 013 | The install and update scripts make `/opt/sherpa`, `bin` and `libvirt` root's and `755`, the `775 sherpa:sherpa` an older release left included; they give the config, env, log and database folders `750`, and the lab folder and the storage pool `2750`, every run; and they make `.secret` and `.certs` `700`, the images folder `775`, and `containers`, `bins` and `run` `755`, all `sherpa`'s, when missing, leaving one that is there | unit (bats) |
+| 013 | The install and update scripts make `/opt/sherpa`, `bin`, `libvirt`, `firecracker`, `firecracker/state` and `jailer` root's and `755`, the `775 sherpa:sherpa` an older release left included; they give the config, env, log, database and `firecracker/disks` folders `750`, and the lab folder and the storage pool `2750`, every run; and they make `.secret` and `.certs` `700`, the images folder `775`, and `containers`, `bins` and `run` `755`, all `sherpa`'s, when missing, leaving one that is there | unit (bats) |
 | 014 | The update script does all of this when there is nothing to update, too (no test yet: `update_tests.bats` reads the order of the calls in the script's text) | e2e (fresh VM) |
 | 015 | `sherpad doctor --images` sets every folder under the images folder to `775`, every blank disk template to `400` and every other file to `640` | unit |
 | 016 | Nothing in those folders changes owner or mode: the scripts change the folders only, never what is in them | unit (bats) |
@@ -293,6 +295,7 @@ Each case builds a database at the schema version that stored the value, upgrade
 | 034 | A server with a lab passes that check when the installed release is 0.9.6 or later, or the asked-for release is older than 0.9.6 | unit (bats) |
 | 035 | A server with a lab whose installed sherpad reports no version, or one that is not a release's, is refused naming each lab before anything changes | unit (bats) |
 | 036 | A server with a lab updating from a release older than 0.9.8 to 0.9.8 or later passes, with a warning naming each lab and saying to run `sudo sherpad doctor --images` again once they are destroyed | unit (bats) |
+| 037 | When `sherpa-firecrackerd` is installed, the update installs and enables `sherpa-firecrackerd.service` if missing and stops/restarts it when the binary is updated; without the binary it touches neither the unit nor systemd | unit (bats) |
 
 ## `uninstall_script`: the uninstall script removes the service and only the data it is told to
 

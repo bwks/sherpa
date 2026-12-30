@@ -350,6 +350,7 @@ mod tests {
     };
     use bollard::secret::{ContainerCreateBody, HostConfig};
     use container::exec_container;
+    use firecracker::FirecrackerClient;
     use libvirt::Qemu;
     use tokio::runtime::Builder;
     use tokio::time;
@@ -1645,7 +1646,12 @@ chmod +x /var/lib/cloud/scripts/per-boot/carrier.sh
             &host,
             &pair.lab,
             &HashSet::from([id("ctr1")]),
-            &query_runtimes(&pair.docker, &pair.qemu).await,
+            &query_runtimes(
+                &pair.docker,
+                &pair.qemu,
+                &FirecrackerClient::new("/nonexistent/sherpa-firecrackerd.sock"),
+            )
+            .await,
             &pair.states,
             &UnreadableEnds::default(),
         )

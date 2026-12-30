@@ -9,7 +9,8 @@ use super::container::ContainerImage;
 use super::provider::VmProviders;
 
 use crate::konst::{
-    HOST_MEMORY_DEFAULT_OVERCOMMIT_PERCENT, HOST_MEMORY_DEFAULT_RESERVE_MIB, OTEL_DEFAULT_ENDPOINT,
+    FIRECRACKER_DAEMON_SOCKET, FIRECRACKER_DISKS_PATH, HOST_MEMORY_DEFAULT_OVERCOMMIT_PERCENT,
+    HOST_MEMORY_DEFAULT_RESERVE_MIB, MICRO_VM_DEFAULT_BOOT_ARGS, OTEL_DEFAULT_ENDPOINT,
     OTEL_DEFAULT_SAMPLE_RATIO, OTEL_DEFAULT_SERVICE_NAME, SHERPA_BINS_DIR, SHERPA_CONFIG_DIR,
     SHERPA_CONFIG_FILE, SHERPA_CONTAINERS_DIR, SHERPA_IMAGES_DIR, SHERPA_MANAGEMENT_NETWORK_IPV4,
     SHERPA_SERVER_HTTP_PORT, SHERPA_SERVER_WS_PORT, SHERPA_SSH_DIR,
@@ -190,6 +191,25 @@ impl Default for HostMemorySettings {
     }
 }
 
+/// Server-side Firecracker microVM settings, overridable in `sherpa.toml`.
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct FirecrackerSettings {
+    pub socket_path: String,
+    pub disks_dir: String,
+    pub default_boot_args: String,
+}
+
+impl Default for FirecrackerSettings {
+    fn default() -> Self {
+        Self {
+            socket_path: FIRECRACKER_DAEMON_SOCKET.to_owned(),
+            disks_dir: FIRECRACKER_DISKS_PATH.to_owned(),
+            default_boot_args: MICRO_VM_DEFAULT_BOOT_ARGS.to_owned(),
+        }
+    }
+}
+
 /// Full server configuration with defaults for optional sections.
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct Config {
@@ -227,6 +247,8 @@ pub struct Config {
     pub tailscale: TailscaleGatewaySettings,
     #[serde(default)]
     pub host_memory: HostMemorySettings,
+    #[serde(default)]
+    pub firecracker: FirecrackerSettings,
 }
 
 fn default_server_ipv4() -> Ipv4Addr {

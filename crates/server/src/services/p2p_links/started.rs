@@ -23,7 +23,7 @@ use crate::daemon::link_states::LinkStates;
 use crate::daemon::unreadable_ends::UnreadableEnds;
 use crate::services::node_lifecycle::Runtimes;
 
-use shared::data::{LinkState, RecordId};
+use shared::data::{LinkState, NodeKind, RecordId};
 
 /// Decide the state of each link of the `started` nodes as a scan would, from the nodes
 /// `runtimes` reports running; make each end's carrier follow it from the state `link_states`
@@ -41,7 +41,7 @@ pub(crate) async fn follow_started_links(
     link_states: &LinkStates,
     unreadable_ends: &UnreadableEnds,
 ) -> HashMap<u16, LinkState> {
-    if !runtimes.answered() {
+    if !runtimes.answered() || (lab.has_kind(NodeKind::MicroVm) && !runtimes.micro_vms_answered()) {
         tracing::warn!("A runtime did not answer; the started nodes' links are left to the scan");
         return HashMap::new();
     }
@@ -85,7 +85,7 @@ pub(crate) mod tests {
     use super::super::fake::FakeHost;
     use super::super::host::EndDevice;
     use bollard::secret::ContainerStateStatusEnum;
-    use shared::data::{BridgeKind, DbLink, DbNode, LinkImpairment, NodeKind, NodeState};
+    use shared::data::{BridgeKind, DbLink, DbNode, LinkImpairment, NodeState};
     use virt::sys::{VIR_DOMAIN_RUNNING, VIR_DOMAIN_SHUTOFF};
 
     fn id(name: &str) -> RecordId {
@@ -186,6 +186,7 @@ pub(crate) mod tests {
                     })
                     .into(),
             ),
+            micro_vms: Some(HashMap::new()),
         }
     }
 

@@ -107,12 +107,12 @@ The server runs these at up before anything is created (`lab_preflight_002`). Th
 **Statement:** a node's model is one of the model names Sherpa knows, and its kind is its `kind`, or else its model's default kind; a kind the model does not take is refused naming the kinds it takes, and a `generic` node, which has no default kind, must set one.
 **Relied on by:** the user; every check and every setting that depends on the kind; image selection, which gives a node an image of its kind only. **Priority:** P0.
 
-`arista_eos`, `juniper_evolved` and `sonic_linux` come as a virtual machine, the default, or a container. `generic` comes as any of the three kinds and has no default. Every other model takes one kind.
+`arista_eos`, `juniper_evolved` and `sonic_linux` come as a virtual machine, the default, or a container. `ubuntu_linux` comes as a virtual machine, the default, or a microVM. `generic` comes as any of the four kinds and has no default. Every other model takes one kind.
 
 | Case | What it shows | Level |
 |---|---|---|
 | 001 | A node without `kind` is its model's default kind: a virtual machine for `arista_eos`, `juniper_evolved` and `sonic_linux` | unit |
-| 002 | A `generic` node without `kind` is refused, and the error carries the node, the model and its three kinds; with each kind it is a node of that kind | unit |
+| 002 | A `generic` node without `kind` is refused, and the error carries the node, the model and its four kinds; with each kind it is a node of that kind | unit |
 | 003 | A `kind` the model does not take is refused, and the error carries the node, the kind, the model and the kinds it comes as | unit |
 | 004 | A model and kind read from JSON, as a stored record or a request holds them, are refused as data when the model does not take the kind, and the check they go through refuses them with an error that carries the model and the kind | unit |
 | 005 | Every model and kind has built-in settings, and they are of that model and kind | unit |
@@ -121,28 +121,30 @@ The server runs these at up before anything is created (`lab_preflight_002`). Th
 | 008 | A model name Sherpa does not know is refused by its parse with an error that carries the name; from a manifest the error's span is the name, from JSON it is refused as data, and on the command line the error is an invalid value that carries the name | unit |
 | 009 | A `--model` option lists every model name as a possible value | unit |
 | 010 | A node of model `flatcar_sandbox`, the sandbox base image, is refused, pointing to `flatcar_linux` for a Flatcar VM | unit |
+| 011 | A node of model `firecracker_kernel`, the Firecracker kernel base image, is refused | unit |
 
 ## `node_settings`: a node sets only what its kind and its model take
 
 **Statement:** a node that sets a key its kind does not take, or the group of another kind, is refused naming the node, the key and the kind, and for a model that takes several kinds the kind that takes it; a setting only some models take, or that a model bounds, is refused on a node it does not fit; `text_files`, `startup_scripts` and `systemd_units` are refused, naming the node, the setting and the model, on a node whose first-boot config does not carry them.
 **Relied on by:** the user, whose setting would otherwise be dropped without a word. **Priority:** P1.
 
-| Setting | Virtual machine | Container | Unikernel |
-|---|---|---|---|
-| `memory`, `cpu.count`, `interfaces.data_count`, `ready_check.port`, `ready_check.skip` | yes | yes | yes |
-| `cpu.mode`, `cpu.topology`, `cpu.pinning`, `cpu.emulator_pinning`, `numa.node`, `numa.memory_mode` | yes | | |
-| `boot_disk.size` | yes | | yes |
-| `boot_disk.clone_method`, `boot_disk.cache`, `boot_disk.io`, `boot_disk.io_thread_cpus`, `interfaces.queues` | yes | | |
-| `ztp.method`, `ztp.config`, `environment_variables` | yes | yes | |
-| `vm` | yes | | |
-| `container` | | yes | |
-| `unikernel` | | | yes |
+| Setting | Virtual machine | Container | Unikernel | MicroVM |
+|---|---|---|---|---|
+| `memory`, `cpu.count`, `interfaces.data_count`, `ready_check.port`, `ready_check.skip` | yes | yes | yes | yes |
+| `cpu.mode`, `cpu.topology`, `cpu.pinning`, `cpu.emulator_pinning`, `numa.node`, `numa.memory_mode` | yes | | | |
+| `boot_disk.size` | yes | | yes | yes |
+| `boot_disk.clone_method`, `boot_disk.cache`, `boot_disk.io`, `boot_disk.io_thread_cpus`, `interfaces.queues` | yes | | | |
+| `ztp.method`, `ztp.config`, `environment_variables` | yes | yes | | yes |
+| `vm` | yes | | | |
+| `container` | | yes | | |
+| `unikernel` | | | yes | |
+| `micro_vm` | | | | yes |
 
 The first-boot config a node gets follows from the ZTP setting it runs with, the manifest's or else its image's, and that config alone takes a node's files and scripts. The client checks a node against its model and kind's built-in image at `sherpa validate`, `sherpa up` and `sherpa redeploy`; the server checks it against the image it builds the node from, at up and at redeploy, before anything is built or torn down.
 
 | ZTP setting | Nodes | `text_files` | `startup_scripts` | `systemd_units` |
 |---|---|---|---|---|
-| `cloud-init` | Linux and BSD virtual machines (cloud-init), Windows (cloudbase-init) | yes | yes | |
+| `cloud-init` | Linux and BSD virtual machines and microVMs (cloud-init), Windows (cloudbase-init) | yes | yes | |
 | `ignition` | Flatcar | yes | | yes |
 | any other, `disabled` among them | network devices, every container, every unikernel | | | |
 
@@ -171,6 +173,7 @@ A node with its own `ztp.config` takes none of the three: its config replaces th
 | 019 | Each of them on a node with its own `ztp.config` is refused as unused with its own config | unit |
 | 020 | `text_files` and `startup_scripts` are taken on cloud-init Linux, BSD and Windows virtual machines, and `text_files` and `systemd_units` on Flatcar | unit |
 | 021 | `startup_scripts` on Flatcar, and `systemd_units` on a cloud-init or Windows virtual machine, are refused | unit |
+| 022 | A `micro_vm` node refuses VM-only settings (`cpu.pinning`, `numa`, `vm`, `boot_disk.clone_method`) and accepts `micro_vm` settings, `boot_disk.size`, `ztp`, `text_files` and `startup_scripts` | unit |
 
 ## `vm_tuning`: a virtual machine's tuning fits its vCPUs, disks and interfaces, and is in its domain
 

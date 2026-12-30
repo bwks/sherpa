@@ -38,7 +38,9 @@ pub(crate) fn recreated_end(
     bridges: Result<&[DbBridge], &String>,
 ) -> Option<RecreatedEnd> {
     match node.kind {
-        NodeKind::VirtualMachine | NodeKind::Unikernel => Some(RecreatedEnd::Domain),
+        NodeKind::VirtualMachine | NodeKind::Unikernel | NodeKind::MicroVm => {
+            Some(RecreatedEnd::Domain)
+        }
         NodeKind::Container => {
             let links = node_links(lab_links.links(), node.node_id);
             let bridge_interfaces =

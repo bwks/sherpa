@@ -46,9 +46,10 @@ pub(crate) async fn move_image_folders(db: &Database, paths: &ImagePaths) -> Res
         .await
         .context("Failed to read the image records")?
     {
-        if let (Some(kind), Some(file)) =
-            (ImageKind::of(image.kind()), image_filename(&image.settings))
-        {
+        if let (Some(kind), Some(file)) = (
+            ImageKind::of(image.kind()),
+            image_filename(image.model, &image.settings),
+        ) {
             recorded
                 .entry((image.model, image.version))
                 .or_default()
@@ -374,6 +375,7 @@ mod tests {
         );
 
         let unikernel_file = image_filename(
+            NodeModel::Generic,
             &ModelKind::new(NodeModel::Generic, Some(NodeKind::Unikernel))
                 .unwrap()
                 .node_config()
@@ -616,6 +618,7 @@ mod tests {
         );
 
         let unikernel_file = image_filename(
+            NodeModel::Generic,
             &ModelKind::new(NodeModel::Generic, Some(NodeKind::Unikernel))
                 .unwrap()
                 .node_config()

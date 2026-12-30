@@ -13,6 +13,9 @@ pub const SHERPA_BINS_DIR: &str = "bins";
 pub const VM_DISK_FILENAME: &str = "virtioa.qcow2";
 pub const UNIKERNEL_KERNEL_FILENAME: &str = "kernel.elf";
 pub const UNIKERNEL_DISK_FILENAME: &str = "disk.qcow2";
+pub const MICRO_VM_DISK_FILENAME: &str = "rootfs.ext4";
+pub const MICRO_VM_KERNEL_FILENAME: &str = "vmlinux";
+pub const MICRO_VM_DEFAULT_BOOT_ARGS: &str = "console=ttyS0 reboot=k panic=1 net.ifnames=0 quiet";
 // ============================================================================
 // Full directory paths
 // ============================================================================
@@ -20,6 +23,8 @@ pub const SHERPA_IMAGES_PATH: &str = "/opt/sherpa/images";
 pub const SHERPA_CONTAINERS_PATH: &str = "/opt/sherpa/containers";
 pub const SHERPA_BINS_PATH: &str = "/opt/sherpa/bins";
 pub const SHERPA_LABS_PATH: &str = "/opt/sherpa/labs";
+pub const FIRECRACKER_DAEMON_SOCKET: &str = "/run/sherpa-firecrackerd/firecrackerd.sock";
+pub const FIRECRACKER_DISKS_PATH: &str = "/opt/sherpa/firecracker/disks";
 
 pub const SHERPA_STORAGE_POOL: &str = "sherpa-pool";
 pub const SHERPA_STORAGE_POOL_PATH: &str = "/opt/sherpa/libvirt/images";

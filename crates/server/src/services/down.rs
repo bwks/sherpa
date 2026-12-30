@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, anyhow};
 use bollard::Docker;
 use container::tailscale::{Logout, stop_gateway};
+use firecracker::StopOutcome;
 use futures::future::join_all;
 use opentelemetry::KeyValue;
 use tokio::task;
@@ -27,6 +28,7 @@ use crate::services::error::Unexpected;
 use crate::services::lab_lifecycle;
 use crate::services::lab_nodes::{load_target_nodes, refuse_nodes_without_sandbox};
 use crate::services::lab_operations::{self, Operation};
+use crate::services::micro_vm;
 use crate::services::node_lifecycle;
 use crate::services::talos;
 
@@ -48,6 +50,7 @@ enum Route {
     TalosApi,
     PowerOff(&'static str),
     Pause,
+    MicroVm,
 }
 
 /// A node's route, resolved with what it needs.
@@ -60,6 +63,7 @@ enum ShutdownMethod {
     PowerOff(&'static str),
     Unavailable(String),
     Pause,
+    MicroVm,
 }
 
 /// What `stop_domain` does with a running guest.
@@ -174,10 +178,7 @@ pub async fn shutdown_lab_nodes(
         let node_id = node.id.clone();
         let state = state.clone();
         let future = async move {
-            let result = match method {
-                ShutdownMethod::Pause => shutdown_container(&device_name, &node_name, &state).await,
-                method => shutdown_vm(&device_name, &node_name, method, &state).await,
-            };
+            let result = shutdown_node_by_method(method, &device_name, &node_name, &state).await;
             (result, node_name, node_id)
         };
         if role == Some(ClusterRole::ControlPlane) {
@@ -226,6 +227,19 @@ pub async fn shutdown_lab_nodes(
     Ok(LabNodeActionResponse { results, tailscale })
 }
 
+async fn shutdown_node_by_method(
+    method: ShutdownMethod,
+    device_name: &str,
+    node_name: &str,
+    state: &AppState,
+) -> NodeActionResult {
+    match method {
+        ShutdownMethod::Pause => shutdown_container(device_name, node_name, state).await,
+        ShutdownMethod::MicroVm => shutdown_micro_vm(device_name, node_name, state).await,
+        method => shutdown_vm(device_name, node_name, method, state).await,
+    }
+}
+
 /// How to stop the node, and its Talos cluster role. A Talos node's cluster is looked up in
 /// the lab's `clusters`, or why they could not be loaded; when they could not, or a cluster
 /// node has no cluster, the node is powered off with the reason.
@@ -262,6 +276,7 @@ fn shutdown_method(
         (Route::Acpi, _, None) => ShutdownMethod::Acpi,
         (Route::PowerOff(reason), _, None) => ShutdownMethod::PowerOff(reason),
         (Route::Pause, _, None) => ShutdownMethod::Pause,
+        (Route::MicroVm, _, None) => ShutdownMethod::MicroVm,
     };
     (method, role)
 }
@@ -311,6 +326,7 @@ fn shutdown_route(model_kind: ModelKind, role: Option<ClusterRole>) -> Route {
             None => Route::PowerOff(TALOS_POWER_OFF),
         },
         NodeKind::VirtualMachine => Route::Acpi,
+        NodeKind::MicroVm => Route::MicroVm,
     }
 }
 
@@ -418,11 +434,11 @@ async fn shutdown_vm(
         }
         ShutdownMethod::PowerOff(reason) => StopPlan::PowerOff(reason),
         ShutdownMethod::Unavailable(reason) => StopPlan::RequestFailed(reason),
-        ShutdownMethod::Pause => {
+        ShutdownMethod::Pause | ShutdownMethod::MicroVm => {
             return NodeActionResult {
                 name: node_name.to_string(),
                 success: false,
-                message: "Containers are paused, not shut down".to_string(),
+                message: "Node is not a libvirt domain".to_string(),
                 links: Vec::new(),
             };
         }
@@ -466,6 +482,45 @@ async fn shutdown_vm(
             name: node_name.to_string(),
             success: false,
             message: format!("Task panicked: {}", Unexpected::log(&e, "Task panicked")),
+            links: Vec::new(),
+        },
+    }
+}
+
+async fn shutdown_micro_vm(
+    device_name: &str,
+    node_name: &str,
+    state: &AppState,
+) -> NodeActionResult {
+    match micro_vm::stop_micro_vm(&state.firecracker, device_name).await {
+        Ok(StopOutcome::Graceful) => NodeActionResult {
+            name: node_name.to_string(),
+            success: true,
+            message: "Shut down".to_string(),
+            links: Vec::new(),
+        },
+        Ok(StopOutcome::ForcedAfterTimeout) => NodeActionResult {
+            name: node_name.to_string(),
+            success: true,
+            message: "Powered off (forced after shutdown timeout)".to_string(),
+            links: Vec::new(),
+        },
+        Ok(StopOutcome::Forced) => NodeActionResult {
+            name: node_name.to_string(),
+            success: true,
+            message: "Powered off (forced)".to_string(),
+            links: Vec::new(),
+        },
+        Ok(StopOutcome::AlreadyStopped) => NodeActionResult {
+            name: node_name.to_string(),
+            success: true,
+            message: "Already stopped".to_string(),
+            links: Vec::new(),
+        },
+        Err(error) => NodeActionResult {
+            name: node_name.to_string(),
+            success: false,
+            message: Unexpected::log(&error, "Failed to stop a microVM").to_string(),
             links: Vec::new(),
         },
     }

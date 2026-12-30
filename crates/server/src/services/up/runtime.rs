@@ -1,6 +1,7 @@
 //! Phases 10 and 11: creating the lab's VM, sandbox and unikernel domains.
 
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
@@ -12,6 +13,8 @@ use super::links::P2pContainerVeth;
 use super::readiness::container_spec;
 use super::ztp::SandboxRecord;
 use crate::services::error::ServiceError;
+use crate::services::image_lifecycle::ImageLease;
+use crate::services::micro_vm::{self, MicroVmProvision};
 use crate::services::node_ops::{self, ContainerSettings};
 use crate::services::sandbox::{self, SandboxCreate, SandboxHost, StatusWatch};
 
@@ -191,6 +194,49 @@ pub(super) async fn create_unikernels(
     join_all_tasks(tasks, "Unikernel creation").await?;
     let _ = progress.send_status(
         "All unikernels created successfully".to_string(),
+        StatusKind::Done,
+    );
+    Ok(())
+}
+
+/// Provision and start every Firecracker microVM in parallel, removing each node's staged boot
+/// folder once its seed ISO has been copied into the microVM disks directory.
+#[instrument(skip_all, fields(lab_id = %build.lab_id))]
+pub(super) async fn create_micro_vms(
+    build: &LabBuild<'_>,
+    provisions: Vec<MicroVmProvision>,
+    image_leases: Vec<ImageLease>,
+) -> Result<()> {
+    if provisions.is_empty() {
+        return Ok(());
+    }
+    let progress = build.progress;
+    let _ = progress.send_status(
+        format!("Creating {} microVMs in parallel", provisions.len()),
+        StatusKind::Progress,
+    );
+    let boot_dirs: Vec<String> = provisions
+        .iter()
+        .map(|provision| node_ops::vm_boot_dir(&provision.lab_dir, &provision.node_name))
+        .collect();
+    let tasks = provisions
+        .into_iter()
+        .map(|provision| {
+            let client = Arc::clone(build.firecracker);
+            let leases = image_leases.clone();
+            let progress = progress.clone();
+            task::spawn(async move {
+                micro_vm::provision_and_start(&client, provision, leases, &progress).await
+            })
+        })
+        .collect();
+    let result = join_all_tasks(tasks, "MicroVM creation").await;
+    for dir in &boot_dirs {
+        let _ = node_ops::remove_vm_boot_dir(Path::new(dir));
+    }
+    result?;
+    let _ = progress.send_status(
+        "All microVMs created successfully".to_string(),
         StatusKind::Done,
     );
     Ok(())

@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::mem;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -21,7 +21,9 @@ use super::networks::{
 use super::plan::{CheckedNodes, LabPlan, check_node_images, plan_lab};
 use super::readiness::{NodesReady, ReadinessInputs, wait_for_nodes, write_secret_mounts};
 use super::records::{NodeRecords, create_node_records, store_ssh_usernames};
-use super::runtime::{SandboxNodes, create_sandboxes, create_unikernels, create_vms};
+use super::runtime::{
+    SandboxNodes, create_micro_vms, create_sandboxes, create_unikernels, create_vms,
+};
 use super::services::{LabServices, ServiceInputs, record_ready_workers, start_lab_services};
 use super::ztp::{ConfigInputs, NodeConfigs, SandboxRecord, configure_nodes, start_boot_container};
 use crate::auth::context::AuthContext;
@@ -167,12 +169,7 @@ pub async fn up_lab(
     );
 
     let lab_dir = format!("{SHERPA_LABS_PATH}/{lab_id}");
-    let Setup {
-        qemu_conn,
-        owner_account: owner,
-        checked,
-        reserved,
-    } = set_up(
+    let setup = set_up(
         state,
         &lab_id,
         &lab_dir,
@@ -186,19 +183,15 @@ pub async fn up_lab(
     // ========================================================================
     // PHASE 2: Manifest Validation
     // ========================================================================
-    let build = LabBuild {
-        lab_id: &lab_id,
-        lab_dir: &lab_dir,
-        db: &state.db,
-        docker_conn: &state.docker,
-        qemu_conn: &qemu_conn,
-        qemu: &state.qemu,
-        config: &state.config,
-        sandbox_disk_locks: &state.sandbox_disk_locks,
-        progress: &progress,
-    };
+    let build = build_context(&lab_id, &lab_dir, state, &setup.qemu_conn, &progress);
     let mut plan = validate(
-        &build, ctx, &operation, &manifest, owner, checked, &reserved,
+        &build,
+        ctx,
+        &operation,
+        &manifest,
+        setup.owner_account,
+        setup.checked,
+        &setup.reserved,
     )
     .await?;
     // Held until `up` returns: the containers start during readiness polling.
@@ -222,7 +215,7 @@ pub async fn up_lab(
     };
 
     // From phase 3 on, a failure rolls the lab back.
-    let result = lab_up.create(reserved).await;
+    let result = lab_up.create(setup.reserved).await;
     state.metrics.operation_duration.record(
         start_time.elapsed().as_secs_f64(),
         &[KeyValue::new("operation.type", "up")],
@@ -231,6 +224,27 @@ pub async fn up_lab(
         Box::pin(roll_back_failed_up(state, &operation, &progress, error)).await;
     }
     result
+}
+
+fn build_context<'a>(
+    lab_id: &'a str,
+    lab_dir: &'a str,
+    state: &'a AppState,
+    qemu_conn: &'a Arc<QemuConnection>,
+    progress: &'a ProgressSender,
+) -> LabBuild<'a> {
+    LabBuild {
+        lab_id,
+        lab_dir,
+        db: &state.db,
+        docker_conn: &state.docker,
+        qemu_conn,
+        qemu: &state.qemu,
+        firecracker: &state.firecracker,
+        config: &state.config,
+        sandbox_disk_locks: &state.sandbox_disk_locks,
+        progress,
+    }
 }
 
 /// Validation (phase 2): plan the lab, and refuse to start over an earlier attempt's disks or
@@ -410,7 +424,12 @@ async fn plan_and_check(
     subnets: &LabSubnets,
 ) -> Result<LabPlan> {
     let plan = plan_lab(build, requester, manifest, owner_account, checked).await?;
-    ensure_no_earlier_attempt(build.qemu_conn, build.lab_id, &plan.selected_images)?;
+    ensure_no_earlier_attempt(
+        build.qemu_conn,
+        build.lab_id,
+        &build.config.firecracker.disks_dir,
+        &plan.selected_images,
+    )?;
     check_existing_docker_management_network(build.docker_conn, build.lab_id, subnets).await?;
     Ok(plan)
 }
@@ -421,12 +440,26 @@ async fn plan_and_check(
 fn ensure_no_earlier_attempt(
     qemu_conn: &QemuConnection,
     lab_id: &str,
+    firecracker_disks_dir: &str,
     selected_images: &[data::NodeConfig],
 ) -> Result<()> {
+    if selected_images
+        .iter()
+        .any(|image| image.kind() == data::NodeKind::MicroVm)
+        && !firecracker::list_lab_disks(Path::new(firecracker_disks_dir), lab_id)?.is_empty()
+    {
+        return Err(ServiceError::Conflict(
+            "Existing microVM disks for this lab ID must be cleaned before startup".to_owned(),
+        )
+        .into());
+    }
     if selected_images.iter().all(|image| {
-        image
-            .model_kind()
-            .is_ok_and(|kind| kind.runs_as() == data::NodeKind::Container)
+        image.model_kind().is_ok_and(|kind| {
+            matches!(
+                kind.runs_as(),
+                data::NodeKind::Container | data::NodeKind::MicroVm
+            )
+        })
     }) {
         return Ok(());
     }
@@ -682,17 +715,7 @@ impl LabUp<'_> {
             data::UpPhase::ZtpGeneration,
             "Generating ZTP configurations".to_string(),
         )?;
-        let NodeConfigs {
-            lab_ca,
-            ztp_dir,
-            ztp_records,
-            container_settings,
-            clone_disks,
-            domains,
-            unikernel_domains,
-            lab_clusters,
-            sandbox_records,
-        } = configure_nodes(
+        let mut configs = configure_nodes(
             &self.build,
             &ConfigInputs {
                 lab_record_id: &records.lab_record_id,
@@ -707,12 +730,18 @@ impl LabUp<'_> {
             &mut records.container_nodes,
             &mut records.vm_nodes,
             &mut records.unikernel_nodes,
+            &mut records.micro_vm_nodes,
         )
         .await?;
         self.phase_done("ZtpGeneration");
 
-        self.start_boot_server(&ztp_dir, network, &ztp_records, &sandbox_records)
-            .await?;
+        self.start_boot_server(
+            &configs.ztp_dir,
+            network,
+            &configs.ztp_records,
+            &configs.sandbox_records,
+        )
+        .await?;
 
         self.start_phase(data::UpPhase::DiskCloning, "Cloning disks".to_string())?;
         let boot_dirs: Vec<PathBuf> = records
@@ -722,7 +751,7 @@ impl LabUp<'_> {
             .collect();
         node_ops::clone_node_disks(
             self.build.qemu_conn.clone(),
-            clone_disks,
+            mem::take(&mut configs.clone_disks),
             self.build.lab_id,
             self.build.progress,
             self.plan.image_guards.clone(),
@@ -733,32 +762,9 @@ impl LabUp<'_> {
 
         self.start_phase(data::UpPhase::VmCreation, "Creating VMs".to_string())?;
         let secret_mounts = write_secret_mounts(&self.build, self.node_secrets)?;
-        create_vms(&self.build, domains).await?;
-        let sandbox_watches = create_sandboxes(
-            &self.build,
-            &SandboxNodes {
-                host: SandboxHost {
-                    docker: Arc::clone(self.build.docker_conn),
-                    qemu: Arc::clone(self.build.qemu),
-                    qemu_bin: self.build.config.qemu_bin.clone(),
-                    base: self.plan.sandbox_base.take(),
-                    disk_locks: self.build.sandbox_disk_locks.clone(),
-                    progress: self.build.progress.clone(),
-                },
-                container_nodes: &records.container_nodes,
-                lab_node_data: &records.lab_node_data,
-                container_settings: &container_settings,
-                secret_mounts: &secret_mounts,
-                veths: &links.p2p_container_veths,
-                mgmt_net: &network.mgmt_net,
-                dns: &network.dns,
-                sandbox_records: &sandbox_records,
-                ssh_keys: &self.plan.owner_account.ssh_keys,
-            },
-        )
-        .await?;
-        self.phase_done("VmCreation");
-        create_unikernels(&self.build, unikernel_domains).await?;
+        let sandbox_watches = self
+            .create_runtimes(records, network, links, &secret_mounts, &mut configs)
+            .await?;
         // Every disk and domain exists; stop holding the disk images.
         self.plan.image_guards.clear();
 
@@ -780,11 +786,11 @@ impl LabUp<'_> {
         set_isolated_bridges_down(&records.node_setup_data).await?;
 
         Ok(BuiltNodes {
-            lab_ca,
-            ztp_records,
-            container_settings,
+            lab_ca: configs.lab_ca,
+            ztp_records: configs.ztp_records,
+            container_settings: configs.container_settings,
             secret_mounts,
-            lab_clusters,
+            lab_clusters: configs.lab_clusters,
             p2p,
             sandbox_watches,
         })
@@ -818,7 +824,9 @@ impl LabUp<'_> {
             data::UpPhase::NodeReadiness,
             format!(
                 "Waiting for {} nodes to become ready (up to {} seconds)",
-                records.container_nodes.len() + records.vm_nodes.len(),
+                records.container_nodes.len()
+                    + records.vm_nodes.len()
+                    + records.micro_vm_nodes.len(),
                 ready_timeout_secs
             ),
         )?;
@@ -833,6 +841,7 @@ impl LabUp<'_> {
                 container_nodes: &records.container_nodes,
                 vm_nodes: &records.vm_nodes,
                 unikernel_nodes: &records.unikernel_nodes,
+                micro_vm_nodes: &records.micro_vm_nodes,
                 lab_node_data: &records.lab_node_data,
                 ztp_records: &built.ztp_records,
                 container_settings: &built.container_settings,
@@ -864,6 +873,76 @@ impl LabUp<'_> {
             ssh_config::lab_ssh_files(self.build.db, &records.lab_record_id, &network.lab_info)
                 .await?;
 
+        let (clusters, keycloaks, surreal_dbs, vaults) = self
+            .finish_lab_services(records, built, ready_timeout_secs, &mut nodes)
+            .await?;
+        self.phase_done("NodeReadiness");
+
+        Ok(StartedNodes {
+            nodes,
+            ssh_files,
+            clusters,
+            keycloaks,
+            surreal_dbs,
+            vaults,
+        })
+    }
+
+    async fn create_runtimes(
+        &mut self,
+        records: &NodeRecords,
+        network: &LabNetwork,
+        links: &LinkRecords,
+        secret_mounts: &HashMap<String, data::ContainerMount>,
+        configs: &mut NodeConfigs,
+    ) -> Result<HashMap<String, StatusWatch>> {
+        create_vms(&self.build, mem::take(&mut configs.domains)).await?;
+        let sandbox_watches = create_sandboxes(
+            &self.build,
+            &SandboxNodes {
+                host: SandboxHost {
+                    docker: Arc::clone(self.build.docker_conn),
+                    qemu: Arc::clone(self.build.qemu),
+                    qemu_bin: self.build.config.qemu_bin.clone(),
+                    base: self.plan.sandbox_base.take(),
+                    disk_locks: self.build.sandbox_disk_locks.clone(),
+                    progress: self.build.progress.clone(),
+                },
+                container_nodes: &records.container_nodes,
+                lab_node_data: &records.lab_node_data,
+                container_settings: &configs.container_settings,
+                secret_mounts,
+                veths: &links.p2p_container_veths,
+                mgmt_net: &network.mgmt_net,
+                dns: &network.dns,
+                sandbox_records: &configs.sandbox_records,
+                ssh_keys: &self.plan.owner_account.ssh_keys,
+            },
+        )
+        .await?;
+        self.phase_done("VmCreation");
+        create_unikernels(&self.build, mem::take(&mut configs.unikernel_domains)).await?;
+        create_micro_vms(
+            &self.build,
+            mem::take(&mut configs.micro_vm_provisions),
+            self.plan.image_guards.clone(),
+        )
+        .await?;
+        Ok(sandbox_watches)
+    }
+
+    async fn finish_lab_services(
+        &mut self,
+        records: &NodeRecords,
+        built: &BuiltNodes,
+        ready_timeout_secs: u64,
+        nodes: &mut [data::NodeInfo],
+    ) -> Result<(
+        Vec<data::ClusterInfo>,
+        Vec<data::KeycloakInfo>,
+        Vec<data::SurrealDbInfo>,
+        Vec<data::VaultInfo>,
+    )> {
         let LabServices {
             clusters,
             ready_workers,
@@ -888,23 +967,13 @@ impl LabUp<'_> {
             self.operation,
             &records.lab_node_data,
             &ready_workers,
-            &mut nodes,
+            nodes,
         )
         .await?;
-        // The root users the lab's SurrealDB nodes were created with.
         let surreal_dbs = surreal_db::read_surreal_db_credentials(&surreal_db::surreal_db_dir(
             self.build.lab_id,
         ))?;
-        self.phase_done("NodeReadiness");
-
-        Ok(StartedNodes {
-            nodes,
-            ssh_files,
-            clusters,
-            keycloaks,
-            surreal_dbs,
-            vaults,
-        })
+        Ok((clusters, keycloaks, surreal_dbs, vaults))
     }
 
     /// The response: what was created, the nodes, the errors, and what the client saves.
@@ -920,6 +989,7 @@ impl LabUp<'_> {
             containers_created: records.container_nodes.len(),
             vms_created: records.vm_nodes.len(),
             unikernels_created: records.unikernel_nodes.len(),
+            micro_vms_created: records.micro_vm_nodes.len(),
             networks_created: 1 + self.plan.bridges_detailed.len(), // management + shared bridges
             bridges_created: self.plan.links_detailed.len() * 2,    // 2 bridges per p2p link
             interfaces_created: links.lab_link_data.len() * 2,      // 2 veth interfaces per link

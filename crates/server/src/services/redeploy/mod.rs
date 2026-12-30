@@ -3,6 +3,7 @@
 
 mod container;
 mod context;
+mod micro_vm;
 mod node;
 mod ready;
 mod teardown;

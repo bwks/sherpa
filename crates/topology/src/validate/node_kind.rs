@@ -2,8 +2,8 @@ use anyhow::{Result, bail};
 
 use crate::{Node, NodeExpanded, TopologyError};
 use shared::data::kind_settings::{
-    self, ALL, CONTAINER, CONTAINER_GROUP, KindSetting, UNIKERNEL, UNIKERNEL_GROUP, VM,
-    VM_AND_CONTAINER, VM_AND_UNIKERNEL, VM_GROUP,
+    self, ALL, CONTAINER, CONTAINER_GROUP, KindSetting, MICRO_VM, MICRO_VM_GROUP, UNIKERNEL,
+    UNIKERNEL_GROUP, VM, VM_CONTAINER_AND_MICRO_VM, VM_GROUP, VM_UNIKERNEL_AND_MICRO_VM,
 };
 use shared::data::{NodeConfig, NodeModel, Ztp};
 use shared::validators::effective_ztp;
@@ -28,6 +28,11 @@ const SYSTEMD_UNITS_ZTP: &[Ztp] = &[Ztp::Ignition];
 pub fn check_node_model_kind(node: &Node) -> Result<()> {
     if node.model == NodeModel::FlatcarSandbox {
         bail!(TopologyError::SandboxBaseModel {
+            node: node.name.clone(),
+        });
+    }
+    if node.model == NodeModel::FirecrackerKernel {
+        bail!(TopologyError::KernelBaseModel {
             node: node.name.clone(),
         });
     }
@@ -63,7 +68,7 @@ pub fn check_node_kind_settings(node: &NodeExpanded) -> Result<()> {
     let cpu = &node.cpu;
     let disk = &node.boot_disk;
     // Each key the node sets, and the kinds of node that take it.
-    let settings: [KindSetting; 23] = [
+    let settings: [KindSetting; 24] = [
         ("memory", node.memory.is_some(), ALL),
         ("cpu.count", cpu.count.is_some(), ALL),
         ("cpu.mode", cpu.mode.is_some(), VM),
@@ -72,7 +77,11 @@ pub fn check_node_kind_settings(node: &NodeExpanded) -> Result<()> {
         ("cpu.emulator_pinning", cpu.emulator_pinning.is_some(), VM),
         ("numa.node", node.numa.node.is_some(), VM),
         ("numa.memory_mode", node.numa.memory_mode.is_some(), VM),
-        ("boot_disk.size", disk.size.is_some(), VM_AND_UNIKERNEL),
+        (
+            "boot_disk.size",
+            disk.size.is_some(),
+            VM_UNIKERNEL_AND_MICRO_VM,
+        ),
         ("boot_disk.clone_method", disk.clone_method.is_some(), VM),
         ("boot_disk.cache", disk.cache.is_some(), VM),
         ("boot_disk.io", disk.io.is_some(), VM),
@@ -87,17 +96,26 @@ pub fn check_node_kind_settings(node: &NodeExpanded) -> Result<()> {
             ALL,
         ),
         ("interfaces.queues", node.interfaces.queues.is_some(), VM),
-        ("ztp.method", node.ztp.method.is_some(), VM_AND_CONTAINER),
-        ("ztp.config", node.ztp.config.is_some(), VM_AND_CONTAINER),
+        (
+            "ztp.method",
+            node.ztp.method.is_some(),
+            VM_CONTAINER_AND_MICRO_VM,
+        ),
+        (
+            "ztp.config",
+            node.ztp.config.is_some(),
+            VM_CONTAINER_AND_MICRO_VM,
+        ),
         ("ready_check.port", node.ready_check.port.is_some(), ALL),
         ("ready_check.skip", node.ready_check.skip.is_some(), ALL),
         (VM_GROUP, node.vm.is_some(), VM),
         (CONTAINER_GROUP, node.container.is_some(), CONTAINER),
         (UNIKERNEL_GROUP, node.unikernel.is_some(), UNIKERNEL),
+        (MICRO_VM_GROUP, node.micro_vm.is_some(), MICRO_VM),
         (
             "environment_variables",
             node.environment_variables.is_some(),
-            VM_AND_CONTAINER,
+            VM_CONTAINER_AND_MICRO_VM,
         ),
     ];
     if let Some((key, _, kinds)) = kind_settings::first_not_taken(kind, &settings) {
@@ -382,6 +400,7 @@ model = "generic""#,
                     NodeKind::VirtualMachine,
                     NodeKind::Container,
                     NodeKind::Unikernel,
+                    NodeKind::MicroVm,
                 ],
             })
         );
@@ -521,6 +540,90 @@ kind = "{kind}""#
             assert_eq!(
                 file_setting_error(ModelKind::default_for(model), "", systemd_units),
                 Some(not_used("systemd_units", model, NodeKind::VirtualMachine)),
+            );
+        }
+    }
+
+    #[test]
+    fn node_kind_011_a_firecracker_kernel_node_is_refused() {
+        let node = manifest_node(
+            r#"name = "kern1"
+model = "firecracker_kernel""#,
+        );
+        let error = check_node_model_kind(&node).unwrap_err();
+        assert_eq!(
+            error.downcast_ref::<TopologyError>(),
+            Some(&TopologyError::KernelBaseModel {
+                node: "kern1".to_owned(),
+            })
+        );
+    }
+
+    #[test]
+    fn node_settings_022_a_micro_vm_refuses_vm_only_settings_and_accepts_micro_vm_and_cloud_init_settings()
+     {
+        let valid = manifest_node(
+            r#"name = "agent1"
+model = "ubuntu_linux"
+kind = "micro_vm"
+memory = 512
+startup_scripts = ["boot.sh"]
+[nodes.cpu]
+count = 2
+[nodes.boot_disk]
+size = 4
+[nodes.micro_vm]
+kernel = "6.18.71"
+boot_args = "console=ttyS0 reboot=k panic=1"
+[[nodes.text_files]]
+src = "motd"
+dst = "/etc/motd"
+user = "root"
+group = "root"
+permissions = 644"#,
+        );
+        let expanded = NodeExpanded::new(1, &valid).unwrap();
+        check_node_kind_settings(&expanded).unwrap();
+        let image = expanded.model_kind.node_config();
+        check_node_file_settings(&valid, &image).unwrap();
+
+        for (label, extra, expected_key) in [
+            (
+                "cpu.pinning",
+                "[nodes.cpu]\ncount = 1\npinning = [0]",
+                "cpu.pinning",
+            ),
+            ("numa", "[nodes.numa]\nnode = 0", "numa.node"),
+            (
+                "boot_disk.clone_method",
+                r#"[nodes.boot_disk]
+clone_method = "copy""#,
+                "boot_disk.clone_method",
+            ),
+            (
+                "vm",
+                r#"[nodes.vm]
+watchdog = "reset""#,
+                "vm",
+            ),
+        ] {
+            let refused = manifest_node(&format!(
+                r#"name = "agent1"
+model = "ubuntu_linux"
+kind = "micro_vm"
+{extra}"#
+            ));
+            let expanded = NodeExpanded::new(1, &refused).unwrap();
+            assert_eq!(
+                error(&expanded),
+                TopologyError::SettingNotForKind {
+                    node: "agent1".to_owned(),
+                    key: expected_key.to_owned(),
+                    kind: NodeKind::MicroVm,
+                    model: NodeModel::UbuntuLinux,
+                    other: Some(NodeKind::VirtualMachine),
+                },
+                "{label}"
             );
         }
     }

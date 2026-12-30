@@ -425,6 +425,8 @@ impl fmt::Display for Ended {
 
 #[cfg(test)]
 mod tests {
+    use shared::data::NodeKind;
+
     use super::*;
 
     #[test]
@@ -477,6 +479,7 @@ mod tests {
             lab_id: "abcd1234".to_owned(),
             node_name: node_name.to_owned(),
             domain: format!("{node_name}-abcd1234"),
+            kind: NodeKind::VirtualMachine,
         }
     }
 

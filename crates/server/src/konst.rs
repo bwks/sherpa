@@ -25,6 +25,12 @@ pub(crate) const SHERPA_SERVER_CERT_PATH: &str = "/opt/sherpa/.certs/server.crt"
 pub(crate) const SHERPA_MANAGEMENT_NETWORK_NAME: &str = "sherpa-management";
 pub(crate) const SHERPA_ADMIN_PASSWORD_ENV: &str = "SHERPA_ADMIN_PASSWORD";
 pub(crate) const TAP_PREFIX: &str = "tp";
+/// Prefix of the host TAP connecting a Firecracker microVM's management NIC to `brm-<lab_id>`.
+pub(crate) const MICRO_VM_MGMT_TAP_PREFIX: &str = "mvm";
+/// Prefix of the host TAP connecting a Firecracker microVM's data NIC to a shared bridge.
+pub(crate) const MICRO_VM_BRIDGE_TAP_PREFIX: &str = "mvb";
+/// Folder inside a lab directory holding persisted Firecracker microVM specs (`<node>.json`).
+pub(crate) const MICRO_VM_DIR: &str = "microvm.d";
 /// Host side of a P2p container's private bridge member veth; it joins the bridge.
 pub(crate) const BRIDGE_MEMBER_HOST_VETH_PREFIX: &str = "cb";
 /// Prefix of the host end of a veth created into a P2p container's network namespace.

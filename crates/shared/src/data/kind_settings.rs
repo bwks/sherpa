@@ -4,7 +4,7 @@
 //!
 //! A setting is listed with the kinds that take it. A node or an image that sets one its kind
 //! does not take is refused, naming the setting. Each kind has one group of its own, named as
-//! the manifest names it: `vm`, `container` and `unikernel`.
+//! the manifest names it: `vm`, `container`, `unikernel` and `micro_vm`.
 
 use super::node::NodeKind;
 
@@ -16,12 +16,24 @@ pub const ALL: &[NodeKind] = &[
     NodeKind::VirtualMachine,
     NodeKind::Container,
     NodeKind::Unikernel,
+    NodeKind::MicroVm,
 ];
 pub const VM: &[NodeKind] = &[NodeKind::VirtualMachine];
 pub const CONTAINER: &[NodeKind] = &[NodeKind::Container];
 pub const UNIKERNEL: &[NodeKind] = &[NodeKind::Unikernel];
+pub const MICRO_VM: &[NodeKind] = &[NodeKind::MicroVm];
 pub const VM_AND_CONTAINER: &[NodeKind] = &[NodeKind::VirtualMachine, NodeKind::Container];
 pub const VM_AND_UNIKERNEL: &[NodeKind] = &[NodeKind::VirtualMachine, NodeKind::Unikernel];
+pub const VM_CONTAINER_AND_MICRO_VM: &[NodeKind] = &[
+    NodeKind::VirtualMachine,
+    NodeKind::Container,
+    NodeKind::MicroVm,
+];
+pub const VM_UNIKERNEL_AND_MICRO_VM: &[NodeKind] = &[
+    NodeKind::VirtualMachine,
+    NodeKind::Unikernel,
+    NodeKind::MicroVm,
+];
 
 /// The group only a virtual machine takes.
 pub const VM_GROUP: &str = "vm";
@@ -29,6 +41,8 @@ pub const VM_GROUP: &str = "vm";
 pub const CONTAINER_GROUP: &str = "container";
 /// The group only a unikernel takes.
 pub const UNIKERNEL_GROUP: &str = "unikernel";
+/// The group only a microVM takes.
+pub const MICRO_VM_GROUP: &str = "micro_vm";
 
 /// The name of `kind`'s own group.
 #[must_use]
@@ -37,6 +51,7 @@ pub fn group_of(kind: NodeKind) -> &'static str {
         NodeKind::VirtualMachine => VM_GROUP,
         NodeKind::Container => CONTAINER_GROUP,
         NodeKind::Unikernel => UNIKERNEL_GROUP,
+        NodeKind::MicroVm => MICRO_VM_GROUP,
     }
 }
 

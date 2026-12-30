@@ -21,6 +21,7 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow, bail};
+use firecracker::MicroVmState;
 use tokio::task;
 use tracing::instrument;
 
@@ -50,6 +51,7 @@ pub struct ConsoleTarget {
     pub lab_id: String,
     pub node_name: String,
     pub domain: String,
+    pub kind: NodeKind,
 }
 
 /// The folder of lab `lab_id`'s console sockets under `root`.
@@ -184,6 +186,7 @@ pub async fn console_target(
         lab_id: lab_id.to_owned(),
         node_name: node_name.to_owned(),
         domain: format!("{node_name}-{lab_id}"),
+        kind: model_kind.runs_as(),
     })
 }
 
@@ -207,6 +210,10 @@ fn console_refusal(
             "{node_name} is a unikernel, and unikernels have no VNC console. Use 'sherpa \
              console {node_name}' instead."
         ),
+        (NodeKind::MicroVm, ConsoleKind::Vnc) => format!(
+            "{node_name} is a microVM, and microVMs have no VNC console. Use 'sherpa \
+             console {node_name}' instead."
+        ),
         _ => return None,
     };
     Some(ServiceError::Invalid(reason))
@@ -225,6 +232,18 @@ pub async fn console_socket(
     target: &ConsoleTarget,
     kind: ConsoleKind,
 ) -> Result<String> {
+    if target.kind == NodeKind::MicroVm {
+        let reached = match state.firecracker.inspect_vm(&target.domain).await {
+            Ok(Some(info)) if info.state == MicroVmState::Running => Some(Reached::Socket(
+                info.console_socket.to_string_lossy().into_owned(),
+            )),
+            Ok(_) => None,
+            Err(error) => {
+                return Err(error).context("Failed to query Firecracker daemon for console");
+            }
+        };
+        return socket_of(&target.node_name, kind, reached).map_err(Into::into);
+    }
     let qemu = state.qemu.clone();
     let domain = target.domain.clone();
     let reached = task::spawn_blocking(move || -> Result<Option<Reached>> {
@@ -517,6 +536,7 @@ mod tests {
                     lab_id: "abcd1234".to_owned(),
                     node_name: "node1".to_owned(),
                     domain: "node1-abcd1234".to_owned(),
+                    kind: NodeKind::VirtualMachine,
                 }
             );
             for (name, admin, expected) in [

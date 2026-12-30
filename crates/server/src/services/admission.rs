@@ -29,6 +29,7 @@ use tracing::instrument;
 use virt::connect::Connect;
 
 use container::{ContainerMemory, Docker};
+use firecracker::{FirecrackerClient, FirecrackerError, MicroVmMemory};
 use libvirt::DomainMemory;
 use shared::data::{DbNode, HostMemorySettings, NodeConfig, NodeCpuPins, NodeKind};
 
@@ -58,6 +59,14 @@ struct Request {
 struct Pending {
     ticket: u64,
     request: Request,
+}
+
+/// Host connections queried while admitting nodes to start.
+pub struct AdmissionHost<'a> {
+    pub db: &'a db::Database,
+    pub qemu_conn: &'a Connect,
+    pub docker: &'a Docker,
+    pub firecracker: &'a FirecrackerClient,
 }
 
 /// The nodes one operation was admitted to start. Dropping it releases their memory from the
@@ -119,11 +128,9 @@ fn ledger() -> &'static Mutex<Vec<Pending>> {
 /// memory does not fit; nothing is claimed then. Fails too when the pins name host CPUs or NUMA
 /// nodes the server does not have, when a container's CPU quota is more than the server's CPUs,
 /// when the lab is not found, or when the database, libvirt or Docker cannot be read.
-#[instrument(skip(db, qemu_conn, docker, requester, settings, nodes), fields(username = %requester.username, %lab_id))]
+#[instrument(skip(host, requester, settings, nodes), fields(username = %requester.username, %lab_id))]
 pub async fn admit_lab_nodes(
-    db: &db::Database,
-    qemu_conn: &Connect,
-    docker: &Docker,
+    host: &AdmissionHost<'_>,
     requester: &AuthContext,
     settings: HostMemorySettings,
     lab_id: &str,
@@ -133,13 +140,23 @@ pub async fn admit_lab_nodes(
     let _queue = queue().lock().await;
     let pending = pending_entries();
     let expanded: Vec<&topology::NodeExpanded> = nodes.iter().map(|(node, _)| *node).collect();
-    let shared_cpus = check_cpu_pins_on_server(db, qemu_conn, requester, lab_id, &expanded)
-        .await
-        .context("CPU pinning validation failed")?;
-    check_container_quotas(qemu_conn, nodes)?;
+    let shared_cpus =
+        check_cpu_pins_on_server(host.db, host.qemu_conn, requester, lab_id, &expanded)
+            .await
+            .context("CPU pinning validation failed")?;
+    check_container_quotas(host.qemu_conn, nodes)?;
     if requests.iter().any(|request| request.memory.is_some()) {
-        let guests = guest_memory(qemu_conn, docker).await?;
-        check_memory(qemu_conn, settings, &requests, &pending, &guests)?;
+        let needs_firecracker = nodes
+            .iter()
+            .any(|(_, image)| image.kind() == NodeKind::MicroVm);
+        let guests = guest_memory(
+            host.qemu_conn,
+            host.docker,
+            host.firecracker,
+            needs_firecracker,
+        )
+        .await?;
+        check_memory(host.qemu_conn, settings, &requests, &pending, &guests)?;
     }
     let pins: Vec<NodeCpuPins> = expanded
         .iter()
@@ -149,7 +166,7 @@ pub async fn admit_lab_nodes(
     let pins_before = if pins.is_empty() {
         Vec::new()
     } else {
-        claim_pins(db, lab_id, &pins).await?
+        claim_pins(host.db, lab_id, &pins).await?
     };
     warn_shared_cpus(lab_id, &shared_cpus);
     Ok(record(requests, shared_cpus, pins_before))
@@ -166,11 +183,9 @@ pub async fn admit_lab_nodes(
 ///
 /// Fails when their memory does not fit in the server's, or the database, libvirt or Docker
 /// cannot be read.
-#[instrument(skip(db, qemu_conn, docker, requester, settings, nodes), fields(username = %requester.username, %lab_id))]
+#[instrument(skip(host, requester, settings, nodes), fields(username = %requester.username, %lab_id))]
 pub async fn admit_stopped_nodes(
-    db: &db::Database,
-    qemu_conn: &Connect,
-    docker: &Docker,
+    host: &AdmissionHost<'_>,
     requester: &AuthContext,
     settings: HostMemorySettings,
     lab_id: &str,
@@ -178,11 +193,11 @@ pub async fn admit_stopped_nodes(
 ) -> Result<Admission> {
     let _queue = queue().lock().await;
     let pending = pending_entries();
-    let guests = guest_memory(qemu_conn, docker).await?;
+    let guests = guest_memory(host.qemu_conn, host.docker, host.firecracker, false).await?;
     let node_names: Vec<&str> = nodes.iter().map(|node| node.name.as_str()).collect();
     let requests = stopped_requests(lab_id, &node_names, &guests);
     if !requests.is_empty() {
-        check_memory(qemu_conn, settings, &requests, &pending, &guests)?;
+        check_memory(host.qemu_conn, settings, &requests, &pending, &guests)?;
     }
     let started: Vec<&DbNode> = nodes
         .iter()
@@ -195,7 +210,7 @@ pub async fn admit_stopped_nodes(
     let started: Vec<NodeCpuPins> = if started.is_empty() {
         Vec::new()
     } else {
-        db::list_cpu_pins(db)
+        db::list_cpu_pins(host.db)
             .await?
             .into_iter()
             .filter(|held| {
@@ -207,7 +222,7 @@ pub async fn admit_stopped_nodes(
             .collect()
     };
     // Only the table's rows are compared: the nodes' own are in it, so any overlap is carried.
-    let shared_cpus = check_cpu_pins_free(db, requester, lab_id, &started).await?;
+    let shared_cpus = check_cpu_pins_free(host.db, requester, lab_id, &started).await?;
     warn_shared_cpus(lab_id, &shared_cpus);
     Ok(record(requests, shared_cpus, Vec::new()))
 }
@@ -253,15 +268,46 @@ fn warn_shared_cpus(lab_id: &str, shared_cpus: &[String]) {
     }
 }
 
-/// The memory of every guest on the server, running or not: libvirt's domains, and Docker's
-/// containers with a memory limit.
-async fn guest_memory(qemu_conn: &Connect, docker: &Docker) -> Result<Vec<DomainMemory>> {
+/// The memory of every guest on the server, running or not: libvirt's domains, Docker's
+/// containers with a memory limit, and Firecracker microVMs.
+async fn guest_memory(
+    qemu_conn: &Connect,
+    docker: &Docker,
+    firecracker: &FirecrackerClient,
+    require_firecracker: bool,
+) -> Result<Vec<DomainMemory>> {
     let mut guests = libvirt::list_domain_memory(qemu_conn)?;
     let containers = container::list_container_memory(docker)
         .await
         .context("Cannot read the memory limits of the server's containers")?;
     guests.extend(container_guests(containers));
+    match firecracker.list_vm_memory().await {
+        Ok(micro_vms) => guests.extend(micro_vm_guests(micro_vms)),
+        Err(error)
+            if !require_firecracker
+                && matches!(
+                    error.downcast_ref::<FirecrackerError>(),
+                    Some(FirecrackerError::DaemonUnavailable { .. })
+                ) => {}
+        Err(error) => {
+            return Err(error)
+                .context("Cannot read the memory of the server's Firecracker microVMs");
+        }
+    }
     Ok(guests)
+}
+
+/// Firecracker microVMs as guests holding their configured memory in KiB.
+fn micro_vm_guests(micro_vms: Vec<MicroVmMemory>) -> Vec<DomainMemory> {
+    micro_vms
+        .into_iter()
+        .map(|vm| DomainMemory {
+            name: vm.name,
+            active: vm.active,
+            memory_kib: vm.memory_mib * 1024,
+            strict_numa_node: None,
+        })
+        .collect()
 }
 
 /// Containers with a memory limit as guests holding that memory, rounded up to whole KiB. A
@@ -780,6 +826,10 @@ mod tests {
     /// The smallest node the test below can use, in MiB.
     const MIN_TEST_NODE_MIB: u64 = 256;
 
+    fn test_firecracker() -> FirecrackerClient {
+        FirecrackerClient::new("/nonexistent/sherpa-firecrackerd.sock")
+    }
+
     /// The memory in MiB guests may still be given on the server: what the admission allows
     /// them, less what running guests hold. Read the way the admission reads it.
     async fn guest_memory_left(
@@ -793,7 +843,7 @@ mod tests {
             .saturating_sub(u64::from(settings.reserve_mib));
         let percent = u64::from(settings.overcommit_percent);
         let limit = allowed / 100 * percent + allowed % 100 * percent / 100;
-        let held: u64 = guest_memory(conn, docker)
+        let held: u64 = guest_memory(conn, docker, &test_firecracker(), false)
             .await
             .unwrap()
             .iter()
@@ -837,10 +887,15 @@ mod tests {
         };
         let (first, second) = (node("first"), node("second"));
 
+        let fc = test_firecracker();
+        let host = AdmissionHost {
+            db: &db,
+            qemu_conn: &conn,
+            docker: &docker,
+            firecracker: &fc,
+        };
         let held = admit_lab_nodes(
-            &db,
-            &conn,
-            &docker,
+            &host,
             &requester(),
             settings,
             "admtest1",
@@ -849,9 +904,7 @@ mod tests {
         .await
         .unwrap();
         let refused = admit_lab_nodes(
-            &db,
-            &conn,
-            &docker,
+            &host,
             &requester(),
             settings,
             "admtest2",
@@ -878,9 +931,7 @@ mod tests {
 
         drop(held);
         let admitted = admit_lab_nodes(
-            &db,
-            &conn,
-            &docker,
+            &host,
             &requester(),
             settings,
             "admtest2",
@@ -901,6 +952,13 @@ mod tests {
         let db = database_with_labs(&["pintest1".to_string(), "pintest2".to_string()]).await;
         let conn = Qemu::default().connect().unwrap();
         let docker = docker_connection().unwrap();
+        let fc = test_firecracker();
+        let host = AdmissionHost {
+            db: &db,
+            qemu_conn: &conn,
+            docker: &docker,
+            firecracker: &fc,
+        };
         let settings = HostMemorySettings::default();
         let image = ModelKind::default_for(NodeModel::UbuntuLinux).node_config();
         let node = |name: &str| topology::NodeExpanded {
@@ -915,9 +973,7 @@ mod tests {
         let (first, second) = (node("first"), node("second"));
 
         let held = admit_lab_nodes(
-            &db,
-            &conn,
-            &docker,
+            &host,
             &requester(),
             settings,
             "pintest1",
@@ -926,9 +982,7 @@ mod tests {
         .await
         .unwrap();
         let refused = admit_lab_nodes(
-            &db,
-            &conn,
-            &docker,
+            &host,
             &requester(),
             settings,
             "pintest2",
@@ -950,9 +1004,7 @@ mod tests {
 
         drop(held);
         let still = admit_lab_nodes(
-            &db,
-            &conn,
-            &docker,
+            &host,
             &requester(),
             settings,
             "pintest2",
@@ -973,9 +1025,7 @@ mod tests {
                 .unwrap()
         );
         let admitted = admit_lab_nodes(
-            &db,
-            &conn,
-            &docker,
+            &host,
             &requester(),
             settings,
             "pintest2",
@@ -995,6 +1045,13 @@ mod tests {
         let db = db::open_in_memory().await.unwrap();
         let conn = Qemu::default().connect().unwrap();
         let docker = docker_connection().unwrap();
+        let fc = test_firecracker();
+        let host = AdmissionHost {
+            db: &db,
+            qemu_conn: &conn,
+            docker: &docker,
+            firecracker: &fc,
+        };
         let settings = HostMemorySettings::default();
         let image = ModelKind::new(NodeModel::Generic, Some(NodeKind::Container))
             .unwrap()
@@ -1010,17 +1067,9 @@ mod tests {
             .collect();
         let admitted: Vec<(&topology::NodeExpanded, &NodeConfig)> =
             nodes.iter().map(|node| (node, &image)).collect();
-        let refused = admit_lab_nodes(
-            &db,
-            &conn,
-            &docker,
-            &requester(),
-            settings,
-            "ctrtest1",
-            &admitted,
-        )
-        .await
-        .unwrap_err();
+        let refused = admit_lab_nodes(&host, &requester(), settings, "ctrtest1", &admitted)
+            .await
+            .unwrap_err();
         assert!(
             matches!(
                 ServiceError::find(&refused),
@@ -1040,6 +1089,13 @@ mod tests {
         let db = db::open_in_memory().await.unwrap();
         let conn = Qemu::default().connect().unwrap();
         let docker = docker_connection().unwrap();
+        let fc = test_firecracker();
+        let host = AdmissionHost {
+            db: &db,
+            qemu_conn: &conn,
+            docker: &docker,
+            firecracker: &fc,
+        };
         let settings = HostMemorySettings::default();
         let image = ModelKind::default_for(NodeModel::UbuntuLinux).node_config();
         let name = "admtest-ctr-limit";
@@ -1092,9 +1148,7 @@ mod tests {
             ..Default::default()
         };
         let refused = admit_lab_nodes(
-            &db,
-            &conn,
-            &docker,
+            &host,
             &requester(),
             settings,
             "ctrtest2",
@@ -1113,9 +1167,7 @@ mod tests {
             "{message}"
         );
         let admitted = admit_lab_nodes(
-            &db,
-            &conn,
-            &docker,
+            &host,
             &requester(),
             settings,
             "ctrtest2",
@@ -1152,12 +1204,17 @@ mod tests {
             requests.push(tokio::spawn(async move {
                 let conn = Qemu::default().connect().unwrap();
                 let docker = docker_connection().unwrap();
+                let fc = test_firecracker();
+                let host = AdmissionHost {
+                    db: &db,
+                    qemu_conn: &conn,
+                    docker: &docker,
+                    firecracker: &fc,
+                };
                 let image = ModelKind::default_for(NodeModel::UbuntuLinux).node_config();
                 let node = pinned_vm("vm");
                 admit_lab_nodes(
-                    &db,
-                    &conn,
-                    &docker,
+                    &host,
                     &requester(),
                     HostMemorySettings::default(),
                     &format!("race{index:04}"),
@@ -1204,12 +1261,17 @@ mod tests {
             waiters.push(tokio::spawn(async move {
                 let conn = Qemu::default().connect().unwrap();
                 let docker = docker_connection().unwrap();
+                let fc = test_firecracker();
+                let host = AdmissionHost {
+                    db: &db,
+                    qemu_conn: &conn,
+                    docker: &docker,
+                    firecracker: &fc,
+                };
                 let image = ModelKind::default_for(NodeModel::UbuntuLinux).node_config();
                 let node = pinned_vm("vm");
                 let result = admit_lab_nodes(
-                    &db,
-                    &conn,
-                    &docker,
+                    &host,
                     &requester(),
                     HostMemorySettings::default(),
                     &format!("fifo{index:04}"),

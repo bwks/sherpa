@@ -36,6 +36,7 @@ pub fn set_ztp(config: &mut NodeConfig, ztp: Ztp) {
     match &mut config.settings {
         KindSettings::VirtualMachine(vm) => vm.ztp.method = ztp,
         KindSettings::Container(container) => container.ztp.method = ztp,
+        KindSettings::MicroVm(micro_vm) => micro_vm.ztp.method = ztp,
         KindSettings::Unikernel(_) => panic!("a unikernel image has no ZTP setting"),
     }
 }

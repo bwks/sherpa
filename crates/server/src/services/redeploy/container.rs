@@ -332,7 +332,12 @@ async fn attach_links(
         &host,
         lab_links,
         &HashSet::from([redeploy.node_record_id.clone()]),
-        &query_runtimes(&redeploy.state.docker, &redeploy.state.qemu).await,
+        &query_runtimes(
+            &redeploy.state.docker,
+            &redeploy.state.qemu,
+            &redeploy.state.firecracker,
+        )
+        .await,
         &redeploy.state.link_states,
         &redeploy.state.unreadable_ends,
     )

@@ -1,5 +1,6 @@
 use anyhow::{Context, Result, anyhow};
 use bollard::secret::ContainerStateStatusEnum;
+use firecracker::{MicroVmState, list_lab_disks};
 use libvirt::is_device_volume;
 use shared::data::{
     BridgeInfo, DbLink, DbNode, DeviceInfo, InspectResponse, LabInfo, LabState, LinkInfo,
@@ -7,6 +8,7 @@ use shared::data::{
 };
 use shared::konst::SHERPA_STORAGE_POOL;
 use std::collections::HashMap;
+use std::path::Path;
 use std::time::Instant;
 use tracing::Instrument;
 use tracing::instrument;
@@ -121,9 +123,18 @@ async fn inspect_lab_inner(
     ))?;
 
     // List volumes once before the loop instead of per-node
-    let volumes = pool.list_volumes().context(format!(
+    let mut volumes = pool.list_volumes().context(format!(
         "Failed to list volumes in pool '{SHERPA_STORAGE_POOL}'"
     ))?;
+    if let Ok(micro_vm_disks) =
+        list_lab_disks(Path::new(&state.config.firecracker.disks_dir), lab_id)
+    {
+        for disk in micro_vm_disks {
+            if let Some(name) = disk.file_name().and_then(|n| n.to_str()) {
+                volumes.push(name.to_owned());
+            }
+        }
+    }
 
     tracing::debug!(
         "inspect_lab: libvirt connect+pool+volumes took {:?}",
@@ -190,6 +201,23 @@ async fn devices(
         None
     };
 
+    let has_micro_vms = node_images
+        .iter()
+        .any(|image| image.kind() == NodeKind::MicroVm);
+    let micro_vms: Option<HashMap<String, MicroVmState>> = if has_micro_vms {
+        state
+            .firecracker
+            .list_vms()
+            .await
+            .inspect_err(|error| {
+                tracing::warn!(%error, "Cannot query sherpa-firecrackerd; reporting the recorded microVM states");
+            })
+            .ok()
+            .map(|vms| vms.into_iter().map(|vm| (vm.id, vm.state)).collect())
+    } else {
+        None
+    };
+
     let vault_seals = state.vault_seals.of_lab(&lab_info.id);
     let mut devices = Vec::new();
     for node in db_nodes {
@@ -197,12 +225,11 @@ async fn devices(
             .ok_or_else(|| anyhow!("Node image not found for node '{}'", node.name))?;
 
         let mut device = device_info(node, node_image, volumes, lab_info);
-        device.state = reported_state(
-            node,
-            node_image.model_kind()?.runs_as(),
-            &lab_info.id,
-            containers.as_ref(),
-        );
+        let runs_as = node_image.model_kind()?.runs_as();
+        device.state = match runs_as {
+            NodeKind::MicroVm => reported_micro_vm_state(node, &lab_info.id, micro_vms.as_ref()),
+            _ => reported_state(node, runs_as, &lab_info.id, containers.as_ref()),
+        };
         device.vault_sealed = vault_seals.get(&node.name).cloned();
         if device.state != node.state {
             tracing::debug!(node = %node.name, recorded = %node.state, reported = %device.state, "Reporting the container's state from Docker");
@@ -265,6 +292,25 @@ fn reported_state(
     let status = containers.get(&format!("{}-{lab_id}", node.name)).copied();
     node.state.on_observation(Observation {
         runtime: node_lifecycle::container_runtime(status),
+        probe: if node_ops::probed_ready_port(&node.ready_check).is_some() {
+            Probe::NotReady
+        } else {
+            Probe::NotProbed
+        },
+    })
+}
+
+fn reported_micro_vm_state(
+    node: &DbNode,
+    lab_id: &str,
+    micro_vms: Option<&HashMap<String, MicroVmState>>,
+) -> NodeState {
+    let Some(micro_vms) = micro_vms else {
+        return node.state;
+    };
+    let status = micro_vms.get(&format!("{}-{lab_id}", node.name)).copied();
+    node.state.on_observation(Observation {
+        runtime: node_lifecycle::firecracker_runtime(status),
         probe: if node_ops::probed_ready_port(&node.ready_check).is_some() {
             Probe::NotReady
         } else {

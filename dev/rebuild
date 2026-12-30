@@ -41,6 +41,9 @@ bash scripts/tailwind-build.sh
 echo "Building Sherpa workspace (${mode})..."
 cargo "${cargo_args[@]}"
 sudo systemctl stop sherpad
+if systemctl is-active --quiet sherpa-firecrackerd 2>/dev/null; then
+    sudo systemctl stop sherpa-firecrackerd
+fi
 # Units installed before container secrets lack /run/sherpa; scripts/sherpa_update.sh adds the
 # same drop-in.
 if ! grep -q '^RuntimeDirectory=' /etc/systemd/system/sherpad.service \
@@ -52,6 +55,45 @@ if ! grep -q '^RuntimeDirectory=' /etc/systemd/system/sherpad.service \
         | sudo tee /etc/systemd/system/sherpad.service.d/runtime-directory.conf >/dev/null
     sudo systemctl daemon-reload
 fi
+sudo install -d -m 755 -o root -g root /opt/sherpa/firecracker /opt/sherpa/firecracker/state /opt/sherpa/jailer
+sudo install -d -m 750 -o sherpa -g sherpa /opt/sherpa/firecracker/disks
+if [ ! -f /etc/systemd/system/sherpa-firecrackerd.service ]; then
+    echo "Installing sherpa-firecrackerd systemd service..."
+    sudo tee /etc/systemd/system/sherpa-firecrackerd.service >/dev/null <<'UNIT'
+[Unit]
+Description=Sherpa Firecracker MicroVM Daemon
+Documentation=https://github.com/bwks/sherpa
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/opt/sherpa/bin/sherpa-firecrackerd
+
+[Service]
+Type=simple
+User=root
+Group=root
+RuntimeDirectory=sherpa-firecrackerd
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+ExecStart=/opt/sherpa/bin/sherpa-firecrackerd \
+    --socket /run/sherpa-firecrackerd/firecrackerd.sock \
+    --socket-group sherpa \
+    --chroot-base-dir /opt/sherpa/jailer \
+    --state-dir /opt/sherpa/firecracker/state
+Restart=on-failure
+RestartSec=5
+LimitNOFILE=65536
+TasksMax=4096
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+    sudo chmod 644 /etc/systemd/system/sherpa-firecrackerd.service
+    sudo systemctl daemon-reload
+    sudo systemctl enable sherpa-firecrackerd.service
+fi
 sudo cp "target/${target_dir}/sherpad" /opt/sherpa/bin/
 sudo cp "target/${target_dir}/sherpa" /opt/sherpa/bin/
+sudo cp "target/${target_dir}/sherpa-firecrackerd" /opt/sherpa/bin/
+sudo ln -sf /opt/sherpa/bin/sherpa-firecrackerd /usr/local/bin/sherpa-firecrackerd
+sudo systemctl restart sherpa-firecrackerd
 sudo systemctl restart sherpad

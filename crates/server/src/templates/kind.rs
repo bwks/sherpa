@@ -20,7 +20,7 @@ impl KindBadge {
         Self {
             label: match kind {
                 NodeKind::VirtualMachine => "VM",
-                NodeKind::Container | NodeKind::Unikernel => kind_label(kind),
+                NodeKind::Container | NodeKind::Unikernel | NodeKind::MicroVm => kind_label(kind),
             },
             kind,
         }
@@ -41,6 +41,7 @@ pub fn kind_label(kind: NodeKind) -> &'static str {
         NodeKind::VirtualMachine => "Virtual Machine",
         NodeKind::Container => "Container",
         NodeKind::Unikernel => "Unikernel",
+        NodeKind::MicroVm => "MicroVM",
     }
 }
 

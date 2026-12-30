@@ -1712,6 +1712,25 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1c66915cc5391097de7a2b0b972e8505aa33c0df401fd3a6811dbdb32881ba48"
 
 [[package]]
+name = "firecracker"
+version = "0.9.9"
+dependencies = [
+ "anyhow",
+ "clap",
+ "network",
+ "nix 0.30.1",
+ "serde",
+ "serde_derive",
+ "serde_json",
+ "shared",
+ "tempfile",
+ "thiserror 2.0.18",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "flate2"
 version = "1.1.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5033,6 +5052,7 @@ dependencies = [
  "container",
  "dashmap",
  "db",
+ "firecracker",
  "form_urlencoded",
  "futures",
  "futures-util",

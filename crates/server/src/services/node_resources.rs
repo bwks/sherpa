@@ -54,7 +54,7 @@ struct PinOverlap {
 /// memory with the launcher's overhead for `juniper_evolved`, with no CPU quota, and for IOL.
 pub fn planned_resources(node: &topology::NodeExpanded, image: &NodeConfig) -> NodeResources {
     match image.kind() {
-        NodeKind::VirtualMachine | NodeKind::Unikernel => NodeResources {
+        NodeKind::VirtualMachine | NodeKind::Unikernel | NodeKind::MicroVm => NodeResources {
             cpu_count: Some(node.cpu.count.unwrap_or(image.cpu.count)),
             memory: Some(node.memory.unwrap_or(image.memory)),
         },

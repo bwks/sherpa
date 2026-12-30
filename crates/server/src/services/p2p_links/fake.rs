@@ -160,6 +160,9 @@ impl FakeHost {
     }
 
     fn read_carrier(&self, end: &EndDevice) -> Result<Option<bool>> {
+        if matches!(end, EndDevice::MicroVmTap(_)) {
+            return Ok(None);
+        }
         let iface = iface_of(end);
         if self.failing_carrier.contains(iface) {
             bail!("cannot read the carrier of {iface}");
@@ -168,6 +171,9 @@ impl FakeHost {
     }
 
     fn write_carrier(&self, end: &EndDevice, up: bool) -> Result<()> {
+        if matches!(end, EndDevice::MicroVmTap(_)) {
+            return Ok(());
+        }
         let iface = iface_of(end);
         if self.failing_carrier.contains(iface) {
             bail!("cannot set the carrier of {iface}");
@@ -210,7 +216,9 @@ impl FakeHost {
 /// The host interface of end `end`.
 fn iface_of(end: &EndDevice) -> &str {
     match end {
-        EndDevice::Veth(iface) | EndDevice::Tap { tap: iface, .. } => iface,
+        EndDevice::Veth(iface)
+        | EndDevice::Tap { tap: iface, .. }
+        | EndDevice::MicroVmTap(iface) => iface,
     }
 }
 

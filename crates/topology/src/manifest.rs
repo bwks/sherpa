@@ -144,6 +144,7 @@ mod tests {
             "vm",
             "container",
             "unikernel",
+            "micro_vm",
         ] {
             assert!(
                 !text.contains(&format!("[nodes.{group}]")),

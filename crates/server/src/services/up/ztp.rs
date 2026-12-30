@@ -16,6 +16,7 @@ use crate::konst::{
 use crate::services::boot_server;
 use crate::services::console;
 use crate::services::guest_account::GuestAccount;
+use crate::services::micro_vm::{self, MicroVmProvision};
 use crate::services::node_ops::{self, ContainerSettings, DomainParts, LabZtp};
 use crate::services::node_resources;
 use crate::services::talos;
@@ -51,6 +52,7 @@ pub(super) struct NodeConfigs {
     pub(super) clone_disks: Vec<data::CloneDisk>,
     pub(super) domains: Vec<template::DomainTemplate>,
     pub(super) unikernel_domains: Vec<template::UnikernelDomainTemplate>,
+    pub(super) micro_vm_provisions: Vec<MicroVmProvision>,
     pub(super) lab_clusters: Vec<LabCluster>,
     pub(super) sandbox_records: Vec<SandboxRecord>,
 }
@@ -86,6 +88,7 @@ pub(super) async fn configure_nodes(
     container_nodes: &mut [topology::NodeExpanded],
     vm_nodes: &mut [topology::NodeExpanded],
     unikernel_nodes: &mut [topology::NodeExpanded],
+    micro_vm_nodes: &mut [topology::NodeExpanded],
 ) -> Result<NodeConfigs> {
     let lab_id = build.lab_id;
     let ztp_dir = format!("{}/{ZTP_DIR}", build.lab_dir);
@@ -132,6 +135,10 @@ pub(super) async fn configure_nodes(
     for node in unikernel_nodes.iter_mut() {
         unikernel_domains.push(configuring.configure_unikernel(node).await?);
     }
+    let mut micro_vm_provisions = Vec::with_capacity(micro_vm_nodes.len());
+    for node in micro_vm_nodes.iter_mut() {
+        micro_vm_provisions.push(configuring.configure_micro_vm(node).await?);
+    }
 
     let Configuring {
         lab_ca,
@@ -148,6 +155,7 @@ pub(super) async fn configure_nodes(
         clone_disks,
         domains,
         unikernel_domains,
+        micro_vm_provisions,
         lab_clusters,
         sandbox_records,
     })
@@ -495,6 +503,46 @@ impl Configuring<'_, '_> {
         );
         Ok(domain)
     }
+
+    /// Configure a Firecracker microVM node: its management address, TLS certificate,
+    /// cloud-init/NoCloud seed ISO, DHCP record, and `MicroVmProvision` spec.
+    async fn configure_micro_vm(
+        &mut self,
+        node: &mut topology::NodeExpanded,
+    ) -> Result<MicroVmProvision> {
+        decode_ztp_config(node)?;
+        let node_data = node_ops::get_node_data(&node.name, self.inputs.node_setup_data)?;
+        let node_image = self.image(node)?;
+        let ipv4 = self.assign_addresses(node).await?;
+        let cert_paths = self.issue_certificate(node, ipv4)?;
+        let ztp_result = node_ops::generate_micro_vm_ztp(
+            node,
+            &node_image,
+            &self.lab_ztp(),
+            ipv4,
+            None,
+            Some(&cert_paths),
+        )?;
+        self.record_mac(&node.name, &ztp_result.mac_address).await?;
+        self.ztp_records.push(ztp_result.ztp_record);
+
+        let provision = micro_vm::build_provision(micro_vm::ProvisionInput {
+            lab_id: self.build.lab_id,
+            lab_dir: self.build.lab_dir,
+            config: self.build.config,
+            node,
+            node_data: &node_data,
+            node_image: &node_image,
+            node_images: self.inputs.node_images,
+            mgmt_mac: &ztp_result.mac_address,
+            staged_seed_iso: ztp_result.staged_seed_iso,
+        })?;
+        let _ = self.build.progress.send_status(
+            format!("MicroVM node {} configured", node.name),
+            StatusKind::Done,
+        );
+        Ok(provision)
+    }
 }
 
 /// Replace the client's base64 `ztp.config` on `node` with the config itself.
@@ -632,6 +680,7 @@ mod tests {
     use std::sync::Arc;
 
     use bollard::Docker;
+    use firecracker::FirecrackerClient;
     use libvirt::Qemu;
     use tokio::sync::mpsc;
 
@@ -770,6 +819,9 @@ mod tests {
             docker_conn: &Arc::new(Docker::connect_with_unix_defaults().unwrap()),
             qemu_conn: &Arc::new(qemu.connect().unwrap()),
             qemu: &qemu,
+            firecracker: &Arc::new(FirecrackerClient::new(
+                "/nonexistent/sherpa-firecrackerd.sock",
+            )),
             config: &test_config(),
             sandbox_disk_locks: &SandboxDiskLocks::default(),
             progress: &ProgressSender::new(tx),
@@ -791,6 +843,7 @@ mod tests {
             &mut nodes_of(NodeKind::Container),
             &mut nodes_of(NodeKind::VirtualMachine),
             &mut nodes_of(NodeKind::Unikernel),
+            &mut [],
         )
         .await
         .unwrap();

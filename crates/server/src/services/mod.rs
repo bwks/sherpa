@@ -25,6 +25,7 @@ pub mod lab_definition;
 pub(crate) mod lab_info;
 pub mod lab_lifecycle;
 pub mod list_labs;
+pub(crate) mod micro_vm;
 pub mod node_lifecycle;
 pub mod node_ops;
 pub mod node_resources;

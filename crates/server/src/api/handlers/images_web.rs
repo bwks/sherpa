@@ -28,8 +28,8 @@ use crate::services::progress::ProgressSender;
 use crate::templates::{
     AdminImageDetailTemplate, AdminImageEditTemplate, AdminImageUploadTemplate,
     AdminImageVersionsTemplate, AdminImagesListTemplate, AdminNotificationErrorTemplate,
-    DeviceEditChoices, FormChoice, KindBadge, ModelChoice, NavPage, VmEditChoices, kind_choices,
-    kind_label,
+    DeviceEditChoices, FormChoice, KindBadge, MicroVmEditFields, ModelChoice, NavPage,
+    VmEditChoices, kind_choices, kind_label,
 };
 
 use super::images_api::path_model_kind;
@@ -41,9 +41,9 @@ use shared::data::kind_settings::{self, KindSetting};
 use shared::data::{
     BiosTypes, BootDiskSettings, CdromSettings, ContainerSettings, CpuArchitecture, CpuModels,
     CpuSettings, DiskBuses, ImportRequest, InterfaceDeviceSettings, InterfaceSettings,
-    InterfaceType, KindSettings, MachineSettings, MachineType, ModelKind, NodeConfig, NodeKind,
-    NodeModel, OsVariant, UnikernelCpuSettings, UnikernelMachineSettings, UnikernelSettings,
-    VmCpuSettings, VmSettings, Ztp, ZtpSettings,
+    InterfaceType, KindSettings, MachineSettings, MachineType, MicroVmInterfaceSettings,
+    MicroVmSettings, ModelKind, NodeConfig, NodeKind, NodeModel, OsVariant, UnikernelCpuSettings,
+    UnikernelMachineSettings, UnikernelSettings, VmCpuSettings, VmSettings, Ztp, ZtpSettings,
 };
 
 /// The image a page's path names: a model, one of its kinds and, optionally, a version.
@@ -294,6 +294,16 @@ fn updated_image_config(config: NodeConfig, form: ImageForm) -> anyhow::Result<N
                 mtu: form_field(form.interface_mtu, "interface_mtu", kind)?,
             },
         }),
+        KindSettings::MicroVm(_) => KindSettings::MicroVm(MicroVmSettings {
+            kernel: form.kernel.filter(|s| !s.trim().is_empty()),
+            boot_args: form.boot_args.filter(|s| !s.trim().is_empty()),
+            interfaces: MicroVmInterfaceSettings {
+                mtu: form_field(form.interface_mtu, "interface_mtu", kind)?,
+            },
+            ztp: ZtpSettings {
+                method: form_field(form.ztp, "ztp", kind)?,
+            },
+        }),
     };
     Ok(NodeConfig {
         id: config.id,
@@ -389,24 +399,27 @@ fn image_edit_template(
     });
     let device = match &config.settings {
         KindSettings::VirtualMachine(vm) => Some(DeviceEditChoices {
-            cpu_architecture_choices: form_choices::<CpuArchitecture>(&vm.cpu.architecture),
-            cpu_model_choices: form_choices::<CpuModels>(&vm.cpu.model),
-            machine_type_choices: form_choices::<MachineType>(&vm.machine.kind),
-            interface_type_choices: form_choices::<InterfaceType>(&vm.interfaces.kind),
-            interface_mtu: vm.interfaces.mtu,
+            cpu_architecture: form_choices::<CpuArchitecture>(&vm.cpu.architecture),
+            cpu_model: form_choices::<CpuModels>(&vm.cpu.model),
+            machine_type: form_choices::<MachineType>(&vm.machine.kind),
+            interface_type: form_choices::<InterfaceType>(&vm.interfaces.kind),
         }),
         KindSettings::Unikernel(unikernel) => Some(DeviceEditChoices {
-            cpu_architecture_choices: form_choices::<CpuArchitecture>(&unikernel.cpu.architecture),
-            cpu_model_choices: form_choices::<CpuModels>(&unikernel.cpu.model),
-            machine_type_choices: form_choices::<MachineType>(&unikernel.machine.kind),
-            interface_type_choices: form_choices::<InterfaceType>(&unikernel.interfaces.kind),
-            interface_mtu: unikernel.interfaces.mtu,
+            cpu_architecture: form_choices::<CpuArchitecture>(&unikernel.cpu.architecture),
+            cpu_model: form_choices::<CpuModels>(&unikernel.cpu.model),
+            machine_type: form_choices::<MachineType>(&unikernel.machine.kind),
+            interface_type: form_choices::<InterfaceType>(&unikernel.interfaces.kind),
         }),
-        KindSettings::Container(_) => None,
+        KindSettings::Container(_) | KindSettings::MicroVm(_) => None,
     };
+    let micro_vm = config.micro_vm().map(|mv| MicroVmEditFields {
+        kernel: mv.kernel.clone().unwrap_or_default(),
+        boot_args: mv.boot_args.clone().unwrap_or_default(),
+    });
+    let interface_mtu = config.interface_mtu();
     let ztp_choices = match &config.settings {
         KindSettings::Unikernel(_) => Vec::new(),
-        KindSettings::VirtualMachine(_) | KindSettings::Container(_) => {
+        KindSettings::VirtualMachine(_) | KindSettings::Container(_) | KindSettings::MicroVm(_) => {
             ztp_choices(config.model_kind()?, config.ztp())
         }
     };
@@ -420,6 +433,8 @@ fn image_edit_template(
             .map(|container| container.repo.clone().unwrap_or_default()),
         vm,
         device,
+        micro_vm,
+        interface_mtu,
         ztp_choices,
         config,
     })
@@ -450,11 +465,13 @@ pub struct ImageForm {
     pub interface_mtu: Option<u16>,
     pub ztp: Option<Ztp>,
     pub repo: Option<String>,
+    pub kernel: Option<String>,
+    pub boot_args: Option<String>,
 }
 
 impl ImageForm {
     /// The kind-only fields the form sets, each with the kinds of image that take it.
-    fn kind_fields(&self) -> [KindSetting<'static>; 13] {
+    fn kind_fields(&self) -> [KindSetting<'static>; 15] {
         [
             ("os_variant", self.os_variant.is_some(), kind_settings::VM),
             ("bios", self.bios.is_some(), kind_settings::VM),
@@ -485,10 +502,20 @@ impl ImageForm {
             (
                 "interface_mtu",
                 self.interface_mtu.is_some(),
-                kind_settings::VM_AND_UNIKERNEL,
+                kind_settings::VM_UNIKERNEL_AND_MICRO_VM,
             ),
-            ("ztp", self.ztp.is_some(), kind_settings::VM_AND_CONTAINER),
+            (
+                "ztp",
+                self.ztp.is_some(),
+                kind_settings::VM_CONTAINER_AND_MICRO_VM,
+            ),
             ("repo", self.repo.is_some(), kind_settings::CONTAINER),
+            ("kernel", self.kernel.is_some(), kind_settings::MICRO_VM),
+            (
+                "boot_args",
+                self.boot_args.is_some(),
+                kind_settings::MICRO_VM,
+            ),
         ]
     }
 }
@@ -985,6 +1012,8 @@ mod tests {
             interface_mtu: None,
             ztp: None,
             repo: None,
+            kernel: None,
+            boot_args: None,
         };
         match &config.settings {
             KindSettings::VirtualMachine(vm) => {
@@ -1011,6 +1040,12 @@ mod tests {
                 form.machine_type = Some(choice(&unikernel.machine.kind));
                 form.interface_type = Some(choice(&unikernel.interfaces.kind));
                 form.interface_mtu = Some(unikernel.interfaces.mtu);
+            }
+            KindSettings::MicroVm(micro_vm) => {
+                form.kernel = Some(micro_vm.kernel.clone().unwrap_or_default());
+                form.boot_args = Some(micro_vm.boot_args.clone().unwrap_or_default());
+                form.interface_mtu = Some(micro_vm.interfaces.mtu);
+                form.ztp = Some(micro_vm.ztp.method);
             }
         }
         form

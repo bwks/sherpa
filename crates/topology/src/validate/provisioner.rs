@@ -35,7 +35,8 @@ pub fn validate_provisioners(manifest: &Manifest) -> Result<()> {
             match provisioner {
                 Provisioner::Ssh(ssh) => {
                     ensure!(
-                        config.vm().is_some() && runs_ssh_provisioner(node.model),
+                        (config.vm().is_some() || config.micro_vm().is_some())
+                            && runs_ssh_provisioner(node.model),
                         TopologyError::SshProvisionerNotSupported {
                             node: node.name.clone(),
                             model: node.model,

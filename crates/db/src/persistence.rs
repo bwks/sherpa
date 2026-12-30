@@ -17,9 +17,9 @@ use turso::{Row, Value};
 use shared::data::{
     BootDiskSettings, BridgeMember, CdromSettings, ContainerSettings, CpuSettings, DbBridge, DbLab,
     DbLink, DbLoginAttempt, DbNode, DbSession, DbSessionUser, DbUser, InterfaceDeviceSettings,
-    InterfaceSettings, KindSettings, LinkImpairment, MachineSettings, NodeConfig, NodeKind,
-    ReadyCheck, RecordId, UnikernelCpuSettings, UnikernelMachineSettings, UnikernelSettings,
-    VmCpuSettings, VmSettings, ZtpSettings,
+    InterfaceSettings, KindSettings, LinkImpairment, MachineSettings, MicroVmInterfaceSettings,
+    MicroVmSettings, NodeConfig, NodeKind, ReadyCheck, RecordId, UnikernelCpuSettings,
+    UnikernelMachineSettings, UnikernelSettings, VmCpuSettings, VmSettings, ZtpSettings,
 };
 use shared::konst::{SHERPA_DB_KEY_CHARSET, SHERPA_DB_KEY_LENGTH};
 
@@ -581,10 +581,12 @@ pub(crate) fn node_image_from_row(row: &Row) -> Result<NodeConfig> {
     let cdrom = cells.optional_text("cdrom")?;
     let cdrom_bus = cells.optional_enumeration("cdrom_bus")?;
     let interface_type = cells.optional_enumeration("interface_type")?;
-    let interface_mtu = cells.optional_integer("interface_mtu")?;
-    let ztp = cells.optional_enumeration("ztp")?;
     let repo = cells.optional_text("repo")?;
     let boot_mode = cells.optional_enumeration("boot_mode")?;
+    let interface_mtu = cells.optional_integer("interface_mtu")?;
+    let ztp = cells.optional_enumeration("ztp")?;
+    let kernel = cells.optional_text("kernel")?;
+    let boot_args = cells.optional_text("boot_args")?;
     let settings = match kind {
         NodeKind::VirtualMachine => KindSettings::VirtualMachine(VmSettings {
             os_variant: kind_column(os_variant, "os_variant", kind)?,
@@ -632,6 +634,16 @@ pub(crate) fn node_image_from_row(row: &Row) -> Result<NodeConfig> {
                 mtu: kind_column(interface_mtu, "interface_mtu", kind)?,
             },
         }),
+        NodeKind::MicroVm => KindSettings::MicroVm(MicroVmSettings {
+            kernel,
+            boot_args,
+            interfaces: MicroVmInterfaceSettings {
+                mtu: kind_column(interface_mtu, "interface_mtu", kind)?,
+            },
+            ztp: ZtpSettings {
+                method: kind_column(ztp, "ztp", kind)?,
+            },
+        }),
     };
     Ok(NodeConfig {
         id: Some(id),
@@ -652,9 +664,10 @@ fn kind_column<T>(value: Option<T>, field: &str, kind: NodeKind) -> Result<T> {
 
 /// A node image's column values in the `node_image` table's column order, under `key`. The
 /// columns of other kinds are NULL.
-pub(crate) fn node_image_values(image: &NodeConfig, key: &str) -> Result<[Value; 24]> {
+pub(crate) fn node_image_values(image: &NodeConfig, key: &str) -> Result<[Value; 26]> {
     let vm = image.vm();
     let unikernel = image.unikernel();
+    let micro_vm = image.micro_vm();
     let device = image.interface_device();
     let (cpu_architecture, cpu_model, machine_type) = match &image.settings {
         KindSettings::VirtualMachine(vm) => (
@@ -667,11 +680,12 @@ pub(crate) fn node_image_values(image: &NodeConfig, key: &str) -> Result<[Value;
             Some(&unikernel.cpu.model),
             Some(&unikernel.machine.kind),
         ),
-        KindSettings::Container(_) => (None, None, None),
+        KindSettings::Container(_) | KindSettings::MicroVm(_) => (None, None, None),
     };
     let ztp = match &image.settings {
         KindSettings::VirtualMachine(vm) => Some(&vm.ztp.method),
         KindSettings::Container(container) => Some(&container.ztp.method),
+        KindSettings::MicroVm(micro_vm) => Some(&micro_vm.ztp.method),
         KindSettings::Unikernel(_) => None,
     };
     Ok([
@@ -695,13 +709,19 @@ pub(crate) fn node_image_values(image: &NodeConfig, key: &str) -> Result<[Value;
         vm.and_then(|vm| vm.cdrom.image.as_deref()).into(),
         optional_enum_text(vm.map(|vm| &vm.cdrom.bus), "cdrom_bus")?,
         optional_enum_text(device.map(|device| &device.kind), "interface_type")?,
-        device.map(|device| i64::from(device.mtu)).into(),
-        optional_enum_text(ztp, "ztp")?,
         image
             .container()
             .and_then(|container| container.repo.as_deref())
             .into(),
         optional_enum_text(unikernel.map(|unikernel| &unikernel.boot_mode), "boot_mode")?,
+        image.interface_mtu().map(i64::from).into(),
+        optional_enum_text(ztp, "ztp")?,
+        micro_vm
+            .and_then(|micro_vm| micro_vm.kernel.as_deref())
+            .into(),
+        micro_vm
+            .and_then(|micro_vm| micro_vm.boot_args.as_deref())
+            .into(),
     ])
 }
 

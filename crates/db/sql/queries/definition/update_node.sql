@@ -6,5 +6,5 @@ SET manifest_image = ?2, version = ?3, manifest_memory = ?4, manifest_cpu_count 
     interfaces_queues = ?17, ztp_method = ?18, ztp_config = ?19, manifest_ready_port = ?20,
     manifest_skip_ready_check = ?21, vm_watchdog = ?22, container_user = ?23,
     container_privileged = ?24, container_shm_size = ?25, container_platform = ?26,
-    unikernel_cmdline = ?27
+    unikernel_cmdline = ?27, micro_vm_kernel = ?28, micro_vm_boot_args = ?29
 WHERE id = ?1

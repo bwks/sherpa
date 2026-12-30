@@ -23,6 +23,7 @@ const CONTAINER_MGMT_INTERFACE: &str = "eth0";
 pub(crate) enum EndDevice {
     Veth(String),
     Tap { domain: String, tap: String },
+    MicroVmTap(String),
 }
 
 /// The host operations that re-attach links, make container veths and set carrier.
@@ -167,6 +168,8 @@ impl LinkHost for KernelHost<'_> {
                 .await
                 .context("The libvirt link state read panicked")?
             }
+            // Firecracker does not expose virtio-net carrier toggling.
+            EndDevice::MicroVmTap(_) => Ok(None),
         }
     }
 
@@ -184,6 +187,7 @@ impl LinkHost for KernelHost<'_> {
                 .await
                 .context("The libvirt link state change panicked")?
             }
+            EndDevice::MicroVmTap(_) => Ok(()),
         }
     }
 
@@ -199,5 +203,24 @@ impl LinkHost for KernelHost<'_> {
 
     fn disable_tx_checksum_offload(&self, ifindex: u32) -> Result<()> {
         network::disable_tx_checksum_offload(ifindex)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn micro_vm_022_micro_vm_p2p_end_treats_carrier_read_and_write_as_no_op() {
+        let docker =
+            Docker::connect_with_http("http://127.0.0.1:2375", 1, bollard::API_DEFAULT_VERSION)
+                .unwrap();
+        let qemu = Arc::new(Qemu::default());
+        let host = KernelHost::new(&docker, &qemu);
+        let end = EndDevice::MicroVmTap("tpa0-abcd1234".to_owned());
+
+        assert_eq!(host.carrier(&end).await.unwrap(), None);
+        host.set_carrier(&end, false).await.unwrap();
+        host.set_carrier(&end, true).await.unwrap();
     }
 }

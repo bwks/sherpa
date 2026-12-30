@@ -804,3 +804,27 @@ _run_ensure_kvm_members() {
     [ "$status" -eq 0 ]
     [ ! -e "${MOCK_BIN}/usermod.log" ]
 }
+
+@test "update_script_037_the_update_installs_and_restarts_the_firecrackerd_service_when_the_binary_is_present" {
+    _stub_update_commands
+    mkdir -p "${WORK_DIR}/bin" "${WORK_DIR}/units"
+
+    # Without the binary, nothing is written and systemd is not called.
+    _run_function "SHERPA_BIN_DIR='${WORK_DIR}/bin'; SYSTEMD_UNIT_DIR='${WORK_DIR}/units'; DOWNLOADED_BINARIES=(sherpad); ensure_firecrackerd_service; stop_firecrackerd; start_firecrackerd"
+    [ "$status" -eq 0 ]
+    [ ! -e "${WORK_DIR}/units/sherpa-firecrackerd.service" ]
+    [ ! -e "${WORK_DIR}/systemctl.args" ]
+
+    # With the binary present and unit missing, the unit is installed, reloaded, enabled, and started.
+    printf '#!/bin/bash\nexit 0\n' > "${WORK_DIR}/bin/sherpa-firecrackerd"
+    chmod 755 "${WORK_DIR}/bin/sherpa-firecrackerd"
+    _run_function "SHERPA_BIN_DIR='${WORK_DIR}/bin'; SYSTEMD_UNIT_DIR='${WORK_DIR}/units'; DOWNLOADED_BINARIES=(sherpad sherpa-firecrackerd); stop_firecrackerd; ensure_firecrackerd_service; start_firecrackerd"
+    [ "$status" -eq 0 ]
+    [ -f "${WORK_DIR}/units/sherpa-firecrackerd.service" ]
+    [ "$(stat -c '%a' "${WORK_DIR}/units/sherpa-firecrackerd.service")" = "644" ]
+    grep -q -- "--chroot-base-dir /opt/sherpa/jailer" "${WORK_DIR}/units/sherpa-firecrackerd.service"
+    grep -qx "stop sherpa-firecrackerd" "${WORK_DIR}/systemctl.args"
+    grep -qx "daemon-reload" "${WORK_DIR}/systemctl.args"
+    grep -qx "enable sherpa-firecrackerd.service" "${WORK_DIR}/systemctl.args"
+    grep -qx "restart sherpa-firecrackerd" "${WORK_DIR}/systemctl.args"
+}

@@ -9,8 +9,8 @@ use turso::{Connection, Row};
 use shared::data::{CpuTopology, NodeKind, NodeModel, RecordId};
 use topology::{
     Bridge, ContainerProvisioner, ContainerSecretFile, Link2, Manifest, ManifestImpairment, Node,
-    NodeContainer, NodeUnikernel, NodeVm, Provisioner, ProvisionerFile, SshProvisioner,
-    SystemdUnit, TailscaleConfig, TalosCluster, TextFile, VolumeMount,
+    NodeContainer, NodeMicroVm, NodeUnikernel, NodeVm, Provisioner, ProvisionerFile,
+    SshProvisioner, SystemdUnit, TailscaleConfig, TalosCluster, TextFile, VolumeMount,
 };
 
 use crate::Database;
@@ -225,6 +225,11 @@ fn node_row(row: &Row) -> Result<NodeRow> {
         .map(|cmdline| NodeUnikernel {
             cmdline: Some(cmdline),
         });
+    let micro_vm = NodeMicroVm {
+        kernel: cells.optional_text("micro_vm_kernel")?,
+        boot_args: cells.optional_text("micro_vm_boot_args")?,
+    };
+    node.micro_vm = (micro_vm != NodeMicroVm::default()).then_some(micro_vm);
     Ok(NodeRow { key, node })
 }
 

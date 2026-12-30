@@ -13,6 +13,7 @@ use crate::services::guest_account::GuestAccount;
 use crate::services::image_lifecycle::{
     ImageLease, check_container_image, lease_image, validate_disk_method,
 };
+use crate::services::micro_vm;
 use crate::services::progress::ProgressSender;
 use crate::services::sandbox::{self, SandboxBase};
 use crate::validate::{
@@ -109,7 +110,8 @@ pub(super) async fn plan_lab(
         selected_images,
         image_guards,
         container_image_guards,
-    } = lease_images(db, &nodes_expanded, &node_images).await?;
+    } = lease_images(db, &nodes_expanded, &node_images, &config.images_dir).await?;
+    check_micro_vm_daemon(build, &nodes_expanded).await?;
     let model_kinds = selected_images
         .iter()
         .map(data::NodeConfig::model_kind)
@@ -198,9 +200,12 @@ async fn admit_nodes(
     let admitted: Vec<(&topology::NodeExpanded, &data::NodeConfig)> =
         nodes_expanded.iter().zip(&images).collect();
     let admission = admission::admit_lab_nodes(
-        build.db,
-        build.qemu_conn,
-        build.docker_conn,
+        &admission::AdmissionHost {
+            db: build.db,
+            qemu_conn: build.qemu_conn,
+            docker: build.docker_conn,
+            firecracker: build.firecracker,
+        },
         requester,
         build.config.host_memory,
         build.lab_id,
@@ -213,6 +218,21 @@ async fn admit_nodes(
             .send_status(format!("Warning: {warning}"), StatusKind::Info);
     }
     Ok(admission)
+}
+
+async fn check_micro_vm_daemon(
+    build: &LabBuild<'_>,
+    nodes_expanded: &[topology::NodeExpanded],
+) -> Result<()> {
+    if nodes_expanded
+        .iter()
+        .any(|node| node.model_kind.kind() == NodeKind::MicroVm)
+    {
+        build.firecracker.ping().await.context(
+            "Firecracker microVM daemon (sherpa-firecrackerd) is required for microVM nodes",
+        )?;
+    }
+    Ok(())
 }
 
 /// Check the manifest's nodes, its links for one to itself and its bridges' names and links,
@@ -272,11 +292,17 @@ async fn lease_images(
     db: &db::Database,
     nodes_expanded: &[topology::NodeExpanded],
     node_images: &[data::NodeConfig],
+    images_dir: &str,
 ) -> Result<ImageLeases> {
-    let mut selected_images = nodes_expanded
-        .iter()
-        .map(|node| get_node_image(node.model_kind, node.version.as_deref(), node_images))
-        .collect::<Result<Vec<_>>>()?;
+    let mut selected_images = Vec::with_capacity(nodes_expanded.len());
+    for node in nodes_expanded {
+        let image = get_node_image(node.model_kind, node.version.as_deref(), node_images)?;
+        if image.kind() == NodeKind::MicroVm {
+            let kernel = micro_vm::resolve_kernel(node, &image, node_images, images_dir)?;
+            selected_images.push(kernel.image);
+        }
+        selected_images.push(image);
+    }
     selected_images.sort_by_key(|image| {
         (
             image.model.to_string(),

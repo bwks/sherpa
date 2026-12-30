@@ -26,13 +26,14 @@ use crate::auth::context::AuthContext;
 use crate::auth::policy::require_lab_access;
 use crate::daemon::state::AppState;
 use crate::konst::{
-    BRIDGE_MEMBER_HOST_VETH_PREFIX, CONTAINER_HOST_VETH_PREFIX, SHERPA_CONSOLE_DIR,
-    SHERPA_SECRETS_DIR, TAP_PREFIX,
+    BRIDGE_MEMBER_HOST_VETH_PREFIX, CONTAINER_HOST_VETH_PREFIX, MICRO_VM_BRIDGE_TAP_PREFIX,
+    MICRO_VM_MGMT_TAP_PREFIX, SHERPA_CONSOLE_DIR, SHERPA_SECRETS_DIR, TAP_PREFIX,
 };
 use crate::services::console;
 use crate::services::error::Unexpected;
 use crate::services::lab_lifecycle;
 use crate::services::lab_operations::{self, LabHold};
+use crate::services::micro_vm;
 use crate::services::node_secrets::remove_lab_secrets;
 use crate::services::progress::ProgressSender;
 
@@ -267,7 +268,7 @@ async fn destroy_compute(
         "Container destruction completed"
     );
 
-    // 2. Destroy VMs and disks
+    // 2. Destroy VMs, microVMs, and disks
     let vms_timer = Instant::now();
     tracing::info!(lab_id = %lab_id, "Destroying VMs and disks");
     send_progress(
@@ -276,6 +277,14 @@ async fn destroy_compute(
         StatusKind::Progress,
     );
     destroy_vms_and_disks(lab_id, &state.qemu, summary, errors);
+    micro_vm::destroy_lab_micro_vms(
+        &state.firecracker,
+        Path::new(&state.config.firecracker.disks_dir),
+        lab_id,
+        summary,
+        errors,
+    )
+    .await;
     report_step(
         progress,
         summary.vms_destroyed.is_empty() && summary.vms_failed.is_empty(),
@@ -512,6 +521,8 @@ fn is_lab_interface(interface: &str, lab_id: &str) -> bool {
         format!("{BRIDGE_PREFIX}s"),
         format!("{TAP_PREFIX}a"),
         format!("{TAP_PREFIX}b"),
+        MICRO_VM_MGMT_TAP_PREFIX.to_owned(),
+        MICRO_VM_BRIDGE_TAP_PREFIX.to_owned(),
         BRIDGE_MEMBER_HOST_VETH_PREFIX.to_owned(),
         CONTAINER_HOST_VETH_PREFIX.to_owned(),
     ];
