@@ -39,7 +39,7 @@ use super::vault::{self, SealOutcome};
 use crate::auth::context::AuthContext;
 use crate::auth::policy::{require_lab_access, require_lab_starter};
 use crate::daemon::state::AppState;
-use crate::konst::{LAB_CERTS_DIR, READINESS_SLEEP};
+use crate::konst::LAB_CERTS_DIR;
 use crate::tls::lab_ca;
 
 /// How a node started by resume shows that it is ready, as `up` checks it.
@@ -634,11 +634,13 @@ async fn wait_for_readiness(
     let start = Instant::now();
     let mut ready = HashMap::new();
     loop {
-        for target in targets {
-            if ready.contains_key(&target.name) {
-                continue;
-            }
-            let VmReadiness::Ready { host_key } = probe(target, state).await else {
+        let pending: Vec<&ReadinessTarget> = targets
+            .iter()
+            .filter(|target| !ready.contains_key(&target.name))
+            .collect();
+        let results = join_all(pending.iter().map(|target| probe(target, state))).await;
+        for (target, outcome) in pending.into_iter().zip(results) {
+            let VmReadiness::Ready { host_key } = outcome else {
                 continue;
             };
             tracing::info!(lab_id = %lab_id, node_name = %target.name, "Resumed node ready");
@@ -653,7 +655,7 @@ async fn wait_for_readiness(
             break;
         }
         operation
-            .sleep(Duration::from_secs(READINESS_SLEEP))
+            .sleep(node_ops::readiness_poll_interval(start.elapsed()))
             .await?;
     }
     for target in targets {

@@ -19,7 +19,7 @@ use tracing::instrument;
 
 use crate::konst::{
     KEYCLOAK_HTTPS_PORT, LAB_CERTS_DIR, NODE_CONFIG_DIR_MODE, NODE_CONFIG_FILE_MODE,
-    TFTP_CONFIG_FILE_MODE, VAULT_API_PORT, ZTP_ISO,
+    READINESS_SLEEP, TFTP_CONFIG_FILE_MODE, VAULT_API_PORT, ZTP_ISO,
 };
 use crate::services::container_networks::is_node_network;
 use crate::services::error::ServiceError;
@@ -4256,6 +4256,19 @@ pub(crate) async fn finish_management_checksums(
 // Node Readiness Check
 // ============================================================================
 
+/// Readiness poll interval by elapsed wait time: fast initially for microVMs and fast Linux
+/// guests, backing off to [`READINESS_SLEEP`] for slow appliances.
+#[must_use]
+pub(crate) fn readiness_poll_interval(elapsed: Duration) -> Duration {
+    if elapsed < Duration::from_secs(15) {
+        Duration::from_millis(500)
+    } else if elapsed < Duration::from_secs(45) {
+        Duration::from_secs(2)
+    } else {
+        Duration::from_secs(READINESS_SLEEP)
+    }
+}
+
 /// Check if a node is ready by attempting a TCP connection to its readiness port.
 pub async fn check_node_port_ready(ip: &str, port: u16) -> Result<bool> {
     let address: SocketAddr = format!("{ip}:{port}").parse()?;
@@ -6127,6 +6140,30 @@ echo "$*" >> '{}'
                 .await
                 .unwrap()
                 .is_none()
+        );
+    }
+
+    #[test]
+    fn node_ready_038_readiness_polling_starts_fast_and_backs_off_to_readiness_sleep() {
+        assert_eq!(
+            readiness_poll_interval(Duration::ZERO),
+            Duration::from_millis(500)
+        );
+        assert_eq!(
+            readiness_poll_interval(Duration::from_secs(14)),
+            Duration::from_millis(500)
+        );
+        assert_eq!(
+            readiness_poll_interval(Duration::from_secs(15)),
+            Duration::from_secs(2)
+        );
+        assert_eq!(
+            readiness_poll_interval(Duration::from_secs(44)),
+            Duration::from_secs(2)
+        );
+        assert_eq!(
+            readiness_poll_interval(Duration::from_secs(45)),
+            Duration::from_secs(READINESS_SLEEP)
         );
     }
 

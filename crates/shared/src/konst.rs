@@ -15,7 +15,7 @@ pub const UNIKERNEL_KERNEL_FILENAME: &str = "kernel.elf";
 pub const UNIKERNEL_DISK_FILENAME: &str = "disk.qcow2";
 pub const MICRO_VM_DISK_FILENAME: &str = "rootfs.ext4";
 pub const MICRO_VM_KERNEL_FILENAME: &str = "vmlinux";
-pub const MICRO_VM_DEFAULT_BOOT_ARGS: &str = "console=ttyS0 reboot=k panic=1 net.ifnames=0 quiet";
+pub const MICRO_VM_DEFAULT_BOOT_ARGS: &str = "console=ttyS0 reboot=k panic=1 net.ifnames=0 i8042.dumbkbd=1 i8042.noaux=1 i8042.nomux=1 quiet";
 // ============================================================================
 // Full directory paths
 // ============================================================================
