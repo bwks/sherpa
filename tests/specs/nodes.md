@@ -311,8 +311,8 @@ Cases 001 to 020 are up, 021 to 026 resume, 027 and 028 redeploy, 029 to 035 the
 | 020 | Cloud-init ZTP for an `ubuntu_linux` microVM builds a `NoCloud` seed ISO without requiring VM-only settings | unit |
 | 021 | `destroy_lab_micro_vms` skips cleanly when `sherpa-firecrackerd` is unreachable and no lab disks exist, and reports an error when lab disks are present | unit |
 | 022 | MicroVM P2p link ends treat carrier state read and write as a no-op | unit |
-| 023 | A lab of `ubuntu_linux` microVMs comes up with cloud-init SSH access and internet egress (no test yet) | e2e |
-| 024 | A P2p link between two microVMs passes traffic both ways (no test yet) | e2e |
-| 025 | `sherpa console` reaches a microVM's serial login prompt over WebSocket (no test yet) | e2e |
-| 026 | `sherpa down` shuts a microVM down cleanly via `SendCtrlAltDel`, `sherpa resume` brings it back with its disk and P2p link, and `sherpa redeploy` replaces its disk and config (no test yet) | e2e |
-| 027 | A restart of `sherpad` leaves running microVMs up and reachable, and `sherpa destroy` leaves no Firecracker process, TAP, chroot, disk or state file (no test yet) | e2e |
+| 023 | A lab of `ubuntu_linux` microVMs comes up with cloud-init SSH access, offline `boot_disk.size` ext4 resize, and internet egress | e2e |
+| 024 | A P2p link between two microVMs passes traffic both ways | e2e |
+| 025 | `sherpa console` reaches a microVM's serial login prompt over WebSocket and `sherpa vnc` is refused | e2e |
+| 026 | `sherpa down` shuts a microVM down cleanly via `SendCtrlAltDel`, `sherpa resume` brings it back with its disk and P2p link, and `sherpa redeploy` replaces its disk and config | e2e |
+| 027 | A restart of `sherpad` leaves running microVMs up and reachable, and `sherpa destroy` leaves no Firecracker process, TAP, chroot, disk or state file | e2e |
