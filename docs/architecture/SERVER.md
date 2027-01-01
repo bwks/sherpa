@@ -325,12 +325,15 @@ kind that has files, `ImageKind`:
 |---|---|
 | `IMAGES/<model>/virtual_machine/<version>/virtioa.qcow2` | a VM image |
 | `IMAGES/<model>/unikernel/<version>/kernel.elf` or `disk.qcow2` | a unikernel image, by its boot mode |
+| `IMAGES/<model>/micro_vm/<version>/rootfs.ext4` | a Firecracker microVM rootfs image (see [`MICRO_VM.md`](MICRO_VM.md)) |
+| `IMAGES/firecracker_kernel/micro_vm/<version>/vmlinux` | a Firecracker microVM guest kernel |
 | `IMAGES/<model>/sandbox/<version>/virtiob.qcow2` | the sandbox Docker store of a container version (see [`SANDBOX.md`](SANDBOX.md)) |
 | `IMAGES/arista_eos/virtual_machine/aboot_iso/aboot.iso` | the Aboot ISO vEOS boots from |
 | `IMAGES/blank_disk/` | the blank disk templates (see [`ZTP.md`](ZTP.md#blank-disks)) |
 
 A container image is in Docker, so there is no `container` folder and `ImageKind` has no
-container kind. `sherpad init` makes each model's folder and its VM and unikernel kind folders.
+container kind. `sherpad init` makes each model's folder and its VM, unikernel and microVM kind
+folders.
 Every folder sherpad makes under the images folder, whether `init`, an import, a download, the
 move below or a sandbox store build makes it, is made by `ImagePaths::make_folder` and given
 `IMAGE_FOLDER_MODE` (`775`) at once, whatever the umask; a folder that is there is left as it is.

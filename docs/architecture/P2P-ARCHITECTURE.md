@@ -7,11 +7,13 @@ carrier; the behaviour is in [`tests/specs/links-and-bridges.md`](../../tests/sp
 
 ## How It Works
 
-Each end has a host interface: a tap for a VM or unikernel, a veth for a container. On each,
-`network::attach_p2p_redirect` attaches one shared program to ingress, with the peer's ifindex
+Each end has a host interface: a tap for a VM, unikernel or microVM, a veth for a container. On
+each, `network::attach_p2p_redirect` attaches one shared program to ingress, with the peer's ifindex
 in its map, and it redirects every frame to the peer's egress. Nothing sits between the ends. A
-VM's tap is pre-made by libvirt (`<interface type='ethernet'>`) with an MTU of 9600: a redirect
-does not check the target's MTU, but the guest must be told it.
+VM's tap is pre-made by libvirt (`<interface type='ethernet'>`) with an MTU of 9600, and a
+microVM's persistent tap is created by `sherpa-firecrackerd` with an MTU of 9600 (see
+[`MICRO_VM.md`](MICRO_VM.md)): a redirect does not check the target's MTU, but the guest must be
+told it.
 
 The program is attached as a legacy netlink TC filter, never through TCX: a TCX link lasts only
 while `sherpad` holds its descriptor, so a restart would drop every redirect, and the detach a
@@ -20,7 +22,7 @@ kernel, with no descriptor in `sherpad`, until the interface is deleted.
 
 ### Re-attaching after an end is made again
 
-A cold boot gives a VM or unikernel new taps, a container started from exited gets a new
+A cold boot gives a VM, unikernel or microVM new taps, a container started from exited gets a new
 namespace with none of its veths, and a redeploy makes the node's ends again. Each new end has a
 new ifindex, so the peer's redirect is stale. Every such path goes through one function,
 `p2p_links::reattach_node_links`, working from the database rows: it makes a container's data
@@ -106,6 +108,9 @@ reason and reference, and logs nothing.
 The carrier of a link's ends follows its state, as a cable's would (`p2p_links::carrier`). A
 container end is set through its host veth, which the NOS cannot bring back up; a VM end through
 libvirt's live link state (`libvirt::set_interface_link`), the only signal its guest sees.
+Firecracker does not expose virtio-net carrier toggling, so `EndDevice::MicroVmTap` treats
+carrier reads as `Ok(None)` and writes as a no-op (see
+[`MICRO_VM.md`](MICRO_VM.md#carrier-propagation-limitation)).
 
 Carrier is set only when a link's state changes, so an end a user took down by hand stays down.
 Two cases set it anyway: nothing recorded for the link, as after a `sherpad` start, and an end
