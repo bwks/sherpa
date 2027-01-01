@@ -1,0 +1,26 @@
+name = "micro-vm"
+ready_timeout = 120
+
+# Two Ubuntu 26.04 Firecracker microVMs linked by a P2p link. agent1 uses the base rootfs size
+# (2 GiB); agent2 grows its rootfs to 4 GiB via boot_disk.size to prove offline ext4 resize.
+
+[[nodes]]
+name = "agent1"
+model = "ubuntu_linux"
+kind = "micro_vm"
+version = "26.04"
+memory = 512
+
+[[nodes]]
+name = "agent2"
+model = "ubuntu_linux"
+kind = "micro_vm"
+version = "26.04"
+memory = 512
+
+[nodes.boot_disk]
+size = 4
+
+[[links]]
+src = "agent1::eth1"
+dst = "agent2::eth1"
